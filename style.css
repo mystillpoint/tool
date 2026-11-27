@@ -13,3 +13,39 @@
 #install-app{min-height:34px;padding:4px 10px;font-size:12px;white-space:nowrap}
 #install-app[hidden]{display:none}
 @media(max-width:420px){.topbar:has(#install-app:not([hidden])) .today{display:none}}
+
+.due-card{margin-bottom:22px;border-color:#cfb9ed;background:#f5effc;display:grid;grid-template-columns:minmax(150px,.8fr) minmax(0,2fr);align-items:center;gap:18px}
+.due-card .question-card-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.due-card .question-link{margin:0;background:var(--paper)}
+.question-link small.is-due{color:var(--deep);font-weight:750}
+.summary-dates{display:flex;align-items:flex-end;flex-wrap:wrap;gap:12px;margin-bottom:14px}
+.summary-dates .field{margin:0}
+.report-notes{border-top:1px solid var(--line);padding-top:13px}
+.report-notes summary{cursor:pointer;font-weight:650}
+.note-selection{display:grid;gap:8px;margin-top:9px}
+.note-selection label{display:flex;gap:10px;align-items:flex-start;padding:8px;border:1px solid var(--line);border-radius:8px}
+.note-selection label>span{min-width:0}
+.note-selection .entry-notes{display:block;margin-top:3px;color:var(--muted)}
+.report-preview section{border-top:1px solid var(--line);margin-top:18px;padding-top:14px}
+.report-table{overflow:auto;margin-top:14px}
+.report-table table{border-collapse:collapse;width:100%;text-align:left;font-size:13px}
+.report-table caption{text-align:left;font-weight:700;margin-bottom:5px}
+.report-table td,.report-table th{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+.report-note{margin-top:10px}
+.report-note p{margin:2px 0 0}
+#backup-file{max-width:100%}
+button:disabled{cursor:default;opacity:.56}
+@media(max-width:780px){.due-card{grid-template-columns:1fr}}
+@media(max-width:480px){.due-card .question-card-links{grid-template-columns:1fr}}
+@media print{
+  body:has(.report-preview){background:white;color:black;font-size:10pt}
+  body:has(.report-preview) .sidebar,body:has(.report-preview) .topbar,body:has(.report-preview) .intro,.summary-controls,#announcement{display:none!important}
+  body:has(.report-preview) :is(.layout,.content,.stack),.report-table{display:block;margin:0;padding:0;overflow:visible}
+  .report-preview{padding:0;border:0;box-shadow:none}
+  .report-preview h2,.report-preview h3{break-after:avoid}
+  .report-preview .metrics{grid-template-columns:repeat(5,minmax(0,1fr))}
+  .report-preview .metrics>div{border:1px solid #ccc;background:white}
+  .report-table table{font-size:9pt}
+  .report-table td,.report-table th{padding:4px}
+  .report-table tr,.report-note{break-inside:avoid}
+}

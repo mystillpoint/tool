@@ -23,6 +23,12 @@ If you already published Stillpoint, replace the site files in the same reposito
 
 For future code updates, increment the cache version in `sw.js` whenever you change cached app files. Chrome checks for the new worker online. After it downloads the update, close all open Stillpoint tabs and app windows and reopen the app to use the new version.
 
+## Appointment summary, backup, and reminders
+
+- **Summary** opens an appointment report for the past 30 days by default. Apply your dates, select the note or motivation examples you want to share, and use **Print / Save as PDF**.
+- **History → Manage backup** exports a full, unencrypted JSON copy. On another browser, select the backup, review the counts, and choose **Restore entries**. When a date and entry type already exist, the browser keeps its current entry. Use the JSON backup for restoration. CSV exports are for reading and sharing.
+- **Overview** moves the questionnaire card above the charts when either form is due. Due dates are 14 days after each form's latest completion. The reminder appears inside Stillpoint.
+
 ## Where your entries live
 
 The repository contains the app code. Entries are stored in the current browser profile on the site's web origin, with no server storage, account sync, or analytics in the app. Use the same browser profile and site address to see your history. Clearing site data deletes your entries. CSV files contain the information shown in History, including daily notes, and should be stored privately. Keep exports out of the repository.

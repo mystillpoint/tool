@@ -34,7 +34,7 @@ const forms = {
 };
 const frequency = ['Not at all','Several days','More than half the days','Nearly every day'];
 const difficulty = ['Not difficult at all','Somewhat difficult','Very difficult','Extremely difficult'];
-const titles = {overview:'Overview',checkin:'Daily check-in',questionnaires:'Questionnaires',trends:'Trends',history:'History'};
+const titles = {overview:'Overview',checkin:'Daily check-in',questionnaires:'Questionnaires',trends:'Trends',history:'History',summary:'Appointment summary',backup:'Backup and restore'};
 const icon = name => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const dateKey = (date = new Date()) => [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
@@ -50,6 +50,7 @@ const total = answers => answers.reduce((sum,value) => sum+value,0);
 const state = {daily:{}, phq:{}, gad:{}};
 let storageError = false;
 let activeHash;
+let renderedDay;
 let period = 30;
 let selectedMetric = 'sleep';
 let announcementTimeout;
@@ -137,24 +138,37 @@ function symptomCard(days, overview = false) {
   ${legend(series)}${chart(series,days,10,'',true)}<div class="tally">${count} ${count === 1?'check-in':'check-ins'} in the past ${days} days</div>
   ${overview?'':`<div class="metrics">${averages}</div>`}</section>`;
 }
-function questionnaireStatus(group) {
+function questionnaireDue(group) {
   const last = sortDays(state[group])[0];
-  if (!last) return 'Ready to start';
-  const due = dateAdd(last,14);
-  return due <= dateKey() ? 'Due for a check-in' : 'Next suggested '+displayDate(due,{month:'short',day:'numeric'});
+  return last ? dateAdd(last,14) : null;
+}
+function questionnaireStatus(group) {
+  const due = questionnaireDue(group);
+  if (!due) return 'Ready to start';
+  if (due===dateKey()) return 'Due today';
+  const label = displayDate(due,{month:'short',day:'numeric'});
+  return due<dateKey() ? 'Due since '+label : 'Next suggested '+label;
 }
 function overview() {
   const saved = state.daily[dateKey()];
   const links = Object.entries(forms).map(([group,form]) => `<a class="question-link" href="#questionnaires/${group}">
-  <span class="tile-icon ${group==='gad'?'green':''}">${icon('list')}</span><span><strong>${form.name} · ${form.type}</strong><small>${questionnaireStatus(group)}</small></span>${icon('arrow')}</a>`).join('');
+  <span class="tile-icon ${group==='gad'?'green':''}">${icon('list')}</span><span><strong>${form.name} · ${form.type}</strong><small class="${(questionnaireDue(group) || '9999')<=dateKey()?'is-due':''}">${questionnaireStatus(group)}</small></span>${icon('arrow')}</a>`).join('');
+  const due = Object.keys(forms).some(group => {
+    const next = questionnaireDue(group);
+    return next && next <= dateKey();
+  });
+  const questionnaireCard = `<section class="card ${due?'due-card':''}">
+    <div><h2>${due?'Questionnaire reminder':'Questionnaires'}</h2><p>${due?'A two-week questionnaire is ready.':'Review symptoms every two weeks.'}</p></div>
+    <div class="question-card-links">${links}</div></section>`;
   const latest = sortDays(state.daily)[0];
   return intro('Your overview','Track how you’re feeling and see what changes over time.') + `
     <section class="hero"><div><div class="kicker">${icon('moon')}<span>Daily check-in</span></div>
     <h2>${saved?'Today’s check-in is saved':'How was your day?'}</h2><p>Record your mood, anxiety, daily functioning, and sleep in about a minute.</p>
     <a class="button" href="#checkin">${saved?'Edit today’s check-in':'Start today’s check-in'} ${icon('arrow')}</a></div>
     <svg class="hero-art" viewBox="0 0 164 114" aria-hidden="true"><circle class="halo" cx="92" cy="56" r="42"/><circle class="halo" cx="92" cy="56" r="32"/><path d="M92 21c1 22 14 34 35 35-21 1-34 14-35 36-1-22-14-35-35-36 21-1 34-13 35-35ZM43 15v18m-9-9h18m93 47v14m-7-7h14M46 83v12m-6-6h12"/><circle cx="134" cy="27" r="3"/></svg></section>
+    ${due?questionnaireCard:''}
     <div class="grid">${symptomCard(14,true)}<div class="side-stack">
-    <section class="card"><h2>Questionnaires</h2><p>Review symptoms every two weeks.</p>${links}</section>
+    ${due?'':questionnaireCard}
     <section class="card"><div class="card-head"><h2>Recent activity</h2><a class="text-button" href="#history">View history →</a></div>
     <p>${latest?`Last check-in · ${displayDate(latest)}`:'Your latest check-in will appear here.'}</p></section>
     </div></div>`;
@@ -244,7 +258,9 @@ function history() {
   const checkins = sortDays(state.daily);
   const assessments = Object.keys(forms).flatMap(group=>sortDays(state[group]).map(day=>({group,day}))).sort((a,b)=>b.day.localeCompare(a.day));
   return intro('History','Review and edit your entries, or download a copy to share with your care team.') + `
-  <div class="stack"><section class="card"><div class="card-head"><h2>Daily entries</h2>${checkins.length?'<button class="text-button" data-export="daily">Download CSV</button>':''}</div>
+  <div class="stack"><section class="card"><div class="card-head"><div><h2>Backup and restore</h2><p>Keep a copy of your full history, including questionnaire answers.</p></div></div>
+  <div class="actions"><a class="button secondary" href="#backup">Manage backup ${icon('arrow')}</a></div></section>
+  <section class="card"><div class="card-head"><h2>Daily entries</h2>${checkins.length?'<button class="text-button" data-export="daily">Download CSV</button>':''}</div>
   ${checkins.length ? checkins.map(day=>historyRow('daily',day)).join('') : '<p>No daily check-ins yet.</p>'}</section>
   <section class="card"><div class="card-head"><h2>Questionnaire scores</h2>${assessments.length?'<button class="text-button" data-export="scores">Download CSV</button>':''}</div>
   ${assessments.length?assessments.map(({group,day})=>historyRow(group,day)).join(''):'<p>No questionnaire scores yet.</p>'}</section></div>`;
@@ -266,15 +282,224 @@ function download(kind) {
           const entry = state[group][day];
           return [day,form.name,total(entry.answers),form.prompts.length*3,difficulty[entry.difficulty]];
         })).sort((a,b)=>b[0].localeCompare(a[0]))];
-  const blob = new Blob(['\uFEFF'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
+  downloadFile('\uFEFF'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n'),'text/csv;charset=utf-8','stillpoint-'+kind+'.csv');
+}
+function downloadFile(content,type,filename) {
+  const blob = new Blob([content],{type});
   const url = URL.createObjectURL(blob);
-  const anchor = Object.assign(document.createElement('a'),{href:url,download:'stillpoint-'+kind+'.csv'});
+  const anchor = Object.assign(document.createElement('a'),{href:url,download:filename});
   anchor.click();
   setTimeout(()=>URL.revokeObjectURL(url),3000);
 }
 function validDay(value) {
   return /^\d{4}-\d{2}-\d{2}$/.test(value || '') && value>= '1900-01-01' && value<=dateKey() && dateKey(parseDay(value))===value;
 }
+
+let reportRange = {start:dateAdd(dateKey(),-29),end:dateKey()};
+const selectedReportNotes = new Set();
+let pendingBackup = null;
+let backupRead = 0;
+
+function reportRows(start, end) {
+  return sortDays(state.daily).filter(day => day >= start && day <= end);
+}
+function questionnaireRows(start, end) {
+  return Object.keys(forms).flatMap(group =>
+    sortDays(state[group]).filter(day => day >= start && day <= end).map(day => ({group,day}))
+  ).sort((a,b) => b.day.localeCompare(a.day));
+}
+function reportAverages(days) {
+  return metrics.map(metric => {
+    const values = days.map(day => state.daily[day][metric.key]).filter(Number.isFinite);
+    if (!values.length) return '—';
+    const mean = values.reduce((sum,value) => sum+value,0)/values.length;
+    return `${mean.toFixed(1)}${metric.unit || '/10'}`;
+  });
+}
+function reportNotes(days) {
+  return days.flatMap(day => ['notes','motivation'].flatMap(field => {
+    const text = state.daily[day][field];
+    return text ? [{id:`${day}/${field}`, day, label:field==='notes'?'Daily note':'Motivation', text}] : [];
+  }));
+}
+function reportContent() {
+  const {start,end} = reportRange;
+  const days = reportRows(start,end);
+  const scores = questionnaireRows(start,end);
+  const notes = reportNotes(days).filter(note => selectedReportNotes.has(note.id));
+  const averages = reportAverages(days);
+  const weekGroups = new Map();
+  for (const day of [...days].reverse()) {
+    const daysFromStart = (Date.parse(day)-Date.parse(start))/86400000;
+    const week = dateAdd(start,Math.floor(daysFromStart/7)*7);
+    if (!weekGroups.has(week)) weekGroups.set(week,[]);
+    weekGroups.get(week).push(day);
+  }
+  return `<article class="card report-preview" aria-labelledby="report-title"><h2 id="report-title">Stillpoint appointment summary</h2>
+    <p>${displayDate(start)} – ${displayDate(end)}</p>
+    <section><h3>Daily check-ins</h3>
+    <p>${days.length} ${days.length===1?'day':'days'} logged. Averages use available ratings.</p>
+    ${days.length?`<div class="metrics">${metrics.map((metric,index)=>`<div><strong>${averages[index]}</strong>${metric.label}</div>`).join('')}</div>
+      <div class="report-table"><table><caption>Weekly averages</caption><thead><tr><th scope="col">Dates</th><th scope="col">Days logged</th>
+      ${metrics.map(metric=>`<th scope="col">${metric.label}</th>`).join('')}</tr></thead><tbody>
+      ${Array.from(weekGroups,([week,logged])=>`<tr><th scope="row">${displayDate(week,{month:'short',day:'numeric'})} – ${displayDate([dateAdd(week,6),end].sort()[0],{month:'short',day:'numeric'})}</th>
+        <td>${logged.length}</td>${reportAverages(logged).map(value=>`<td>${value}</td>`).join('')}</tr>`).join('')}
+      </tbody></table></div>`:'<p>No daily check-ins in this range.</p>'}</section>
+    <section><h3>Questionnaire scores</h3>
+    ${scores.length?`<div class="report-table"><table><thead><tr><th scope="col">Date</th><th scope="col">Questionnaire</th><th scope="col">Score</th><th scope="col">Functioning difficulty</th></tr></thead>
+    <tbody>${scores.map(({group,day})=>{
+      const entry = state[group][day];
+      return `<tr><th scope="row">${displayDate(day)}</th><td>${forms[group].name}</td><td>${total(entry.answers)} / ${forms[group].prompts.length*3}</td><td>${difficulty[entry.difficulty] || '—'}</td></tr>`;
+    }).join('')}</tbody></table></div>`:'<p>No questionnaire scores in this range.</p>'}</section>
+    ${notes.length?`<section><h3>Selected notes</h3>${notes.map(note=>`<div class="report-note"><strong>${displayDate(note.day)} · ${note.label}</strong>
+    <p class="entry-notes">${escapeHtml(note.text)}</p></div>`).join('')}</section>`:''}</article>`;
+}
+function summary() {
+  const {start,end} = reportRange;
+  const notes = reportNotes(reportRows(start,end));
+  return intro('Appointment summary','Choose a date range and the notes you want to share.')+`
+  <div class="stack">
+    <section class="card summary-controls">
+      <form id="summary-range">
+        <div class="summary-dates">
+          <label class="field"><span>From</span><input type="date" name="start" min="1900-01-01" max="${dateKey()}" value="${start}" required></label>
+          <label class="field"><span>Through</span><input type="date" name="end" min="1900-01-01" max="${dateKey()}" value="${end}" required></label>
+          <button class="button secondary">Apply dates</button>
+        </div>
+        <p class="notice support" id="summary-error" role="status"></p>
+      </form>
+      <details class="report-notes" ${notes.some(note=>selectedReportNotes.has(note.id))?'open':''}>
+        <summary>Choose notes and motivation examples</summary>
+        ${notes.length ? `<div class="note-selection">${notes.map(note=>`<label><input type="checkbox" value="${note.id}" data-report-note ${selectedReportNotes.has(note.id)?'checked':''}>
+          <span><strong>${displayDate(note.day)} · ${note.label}</strong><span class="entry-notes">${escapeHtml(note.text)}</span></span></label>`).join('')}</div>` : '<p class="hint">No notes in this date range.</p>'}
+      </details>
+      <div class="actions"><button class="button" id="print-report" type="button">Print / Save as PDF</button></div>
+    </section>
+    <div id="summary-preview">${reportContent()}</div>
+  </div>`;
+}
+function openPrint() {
+  const range = document.querySelector('#summary-range');
+  if (range.elements.start.value!==reportRange.start || range.elements.end.value!==reportRange.end) {
+    document.querySelector('#summary-error').textContent = 'Apply the edited dates before printing.';
+    range.elements.start.focus();
+    return;
+  }
+  window.print();
+}
+function applyReportDates(form) {
+  const data = new FormData(form);
+  const start = data.get('start');
+  const end = data.get('end');
+  if (!validDay(start) || !validDay(end) || start > end) {
+    document.querySelector('#summary-error').textContent = 'Choose a start date on or before the end date.';
+    return;
+  }
+  reportRange = {start,end};
+  selectedReportNotes.clear();
+  render(false,'print-report');
+  announce('Summary updated.');
+}
+function backupCounts(backup, current = {}) {
+  const counts = {added:0, kept:0};
+  for (const [group,rows] of Object.entries(backup)) {
+    for (const day of Object.keys(rows)) {
+      counts[Object.hasOwn(current[group] || {},day)?'kept':'added']++;
+    }
+  }
+  return counts;
+}
+function backupPage() {
+  const counts = pendingBackup && backupCounts(pendingBackup,state);
+  return intro('Backup and restore','Download your full history or bring it into another browser.')+`
+  <div class="stack">
+    <section class="card"><h2>Download backup</h2><p>The JSON file includes daily entries, notes, motivation examples, and individual questionnaire answers. It is unencrypted.</p>
+    <button type="button" class="button" id="download-backup" ${storageError?'disabled':''}>Download backup</button></section>
+    <section class="card"><h2>Restore from a backup</h2><p>Restore adds missing entries. When an entry of the same type already exists for a date, the current entry takes precedence.</p>
+    <label class="field"><span>Select a Stillpoint JSON backup</span><input type="file" id="backup-file" accept=".json,application/json"></label>
+    <p class="notice support" id="backup-error" role="status"></p>
+    ${counts?`<div class="notice" id="restore-preview" tabindex="-1"><strong>Restore preview</strong>
+    <p>${counts.added} ${counts.added===1?'entry will':'entries will'} be added. ${counts.kept} ${counts.kept===1?'existing entry shares':'existing entries share'} a date and type with the backup and will be kept.</p>
+    <div class="actions"><button type="button" class="button" id="restore-backup" ${!counts.added||storageError?'disabled':''}>Restore entries</button>
+    <button type="button" class="button secondary" id="cancel-restore">Cancel</button></div></div>`:''}
+    </section>
+  </div>`;
+}
+function makeBackup() {
+  load();
+  if (storageError) return announce('Unable to read the entries for this backup.');
+  const contents = {format:'stillpoint-backup',version:1,exportedAt:new Date().toISOString(),entries:state};
+  downloadFile(JSON.stringify(contents,null,2),'application/json','stillpoint-backup-'+dateKey()+'.json');
+}
+function verifiedBackup(backup) {
+  const object = value => value !== null && typeof value==='object' && !Array.isArray(value);
+  const numberIn = (value,min,max) => Number.isFinite(value) && value>=min && value<=max;
+  const assert = condition => {
+    if (!condition) throw new Error('Invalid Stillpoint backup');
+  };
+  assert(object(backup) && backup.format==='stillpoint-backup' && backup.version===1 && object(backup.entries));
+  const entries = {daily:{},phq:{},gad:{}};
+  for (const group of Object.keys(entries)) {
+    const rows = backup.entries[group];
+    assert(object(rows));
+    for (const [day,entry] of Object.entries(rows)) {
+      assert(/^\d{4}-\d{2}-\d{2}$/.test(day) && day>='1900-01-01' && dateKey(parseDay(day))===day && object(entry));
+      if (group==='daily') {
+        const allowedRatings = metrics.slice(0,4).every(({key,optional}) =>
+          (optional && entry[key]==null) || (Number.isInteger(entry[key]) && numberIn(entry[key],0,10)));
+        assert(allowedRatings && numberIn(entry.sleep,0,24));
+        assert(['notes','motivation'].every(field => entry[field]==null || typeof entry[field]==='string'));
+        entries.daily[day] = {
+          ...Object.fromEntries(metrics.map(metric=>[metric.key,entry[metric.key] ?? null])),
+          notes:entry.notes ?? '',motivation:entry.motivation ?? ''
+        };
+      } else {
+        assert(Array.isArray(entry.answers) && entry.answers.length===forms[group].prompts.length &&
+          entry.answers.every(value=>Number.isInteger(value) && numberIn(value,0,3)));
+        assert(entry.difficulty==null || (Number.isInteger(entry.difficulty) && numberIn(entry.difficulty,0,3)));
+        entries[group][day] = {answers:entry.answers,difficulty:entry.difficulty ?? null};
+      }
+    }
+  }
+  return entries;
+}
+async function readBackup(file) {
+  const read = ++backupRead;
+  pendingBackup = null;
+  render();
+  if (!file) return;
+  const error = document.querySelector('#backup-error');
+  error.textContent = 'Reading backup…';
+  try {
+    const entries = verifiedBackup(JSON.parse(await file.text()));
+    if (read!==backupRead || route().page!=='backup') return;
+    pendingBackup = entries;
+    render(false,'restore-preview');
+  } catch {
+    if (read!==backupRead || route().page!=='backup') return;
+    document.querySelector('#backup-error').textContent = 'Could not read this file as a Stillpoint backup. Choose a JSON file downloaded from Stillpoint.';
+    document.querySelector('#backup-file').focus();
+  }
+}
+function restoreBackup() {
+  if (!pendingBackup) return;
+  try {
+    const current = JSON.parse(localStorage.getItem(key) || '{}');
+    const counts = backupCounts(pendingBackup,current);
+    if (counts.added) {
+      for (const [group,rows] of Object.entries(pendingBackup)) current[group] = {...rows,...current[group]};
+      localStorage.setItem(key,JSON.stringify(current));
+    }
+    pendingBackup = null;
+    load();
+    render(false,'backup-file');
+    announce(`Restored ${counts.added} ${counts.added===1?'entry':'entries'}. Existing entries were kept.`);
+  } catch {
+    document.querySelector('#backup-error').textContent = 'Could not save the restored entries. Check that this browser allows site storage and has enough space.';
+  }
+}
+
+
 function route() {
   const [section,detail,assessmentDate] = location.hash.slice(1).split('/');
   const page = Object.hasOwn(titles,section) ? section : 'overview';
@@ -290,7 +515,7 @@ function render(navigate = false, focusId = '') {
     if (link.hash==='#'+page) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
   }
-  const pages = {overview,checkin:()=>daily(day),questionnaires:()=>group?assessment(group,day):questionnaires(),trends,history};
+  const pages = {overview,checkin:()=>daily(day),questionnaires:()=>group?assessment(group,day):questionnaires(),trends,history,summary,backup:backupPage};
   screen.innerHTML = (storageError?'<p class="notice support" role="alert">Saved entries could not be read. Check that this browser allows site storage, then reload.</p>':'') + pages[page]();
   updateAssessment();
   if (navigate) {
@@ -299,6 +524,7 @@ function render(navigate = false, focusId = '') {
   }
   if (focusId) document.getElementById(focusId)?.focus();
   activeHash = location.hash;
+  renderedDay = dateKey();
 }
 function updateAssessment() {
   const form = screen.querySelector('form[data-group="phq"],form[data-group="gad"]');
@@ -313,7 +539,13 @@ function updateAssessment() {
 }
 screen.addEventListener('change', event => {
   const input = event.target;
-  if (input.name==='date' && input.checkValidity()) {
+  if (input.id==='backup-file') {
+    readBackup(input.files[0]);
+  } else if (input.hasAttribute('data-report-note')) {
+    if (input.checked) selectedReportNotes.add(input.value);
+    else selectedReportNotes.delete(input.value);
+    document.querySelector('#summary-preview').innerHTML = reportContent();
+  } else if (input.name==='date' && input.checkValidity()) {
     const {group,day} = route();
     if (input.value === day) return;
     const edited = input.form.dataset.edited === 'true';
@@ -332,11 +564,19 @@ screen.addEventListener('change', event => {
   } else updateAssessment();
 });
 screen.addEventListener('input', event => {
-  if (event.target.form && event.target.name!=='date') event.target.form.dataset.edited = 'true';
+  if (event.target.form?.dataset.group && event.target.name!=='date') event.target.form.dataset.edited = 'true';
 });
 screen.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
+  if (button.id==='print-report') return openPrint();
+  if (button.id==='download-backup') return makeBackup();
+  if (button.id==='restore-backup') return restoreBackup();
+  if (button.id==='cancel-restore') {
+    pendingBackup = null;
+    render(false,'backup-file');
+    return;
+  }
   const {clear,export:exportType,delete:remove} = button.dataset;
   if (clear) {
     const input = button.form.querySelector(`input[name="${clear}"]:checked`);
@@ -357,6 +597,7 @@ screen.addEventListener('click', event => {
 screen.addEventListener('submit', event => {
   event.preventDefault();
   const form = event.target;
+  if (form.id==='summary-range') return applyReportDates(form);
   const group = form.dataset.group;
   const data = new FormData(form);
   const day = data.get('date');
@@ -387,12 +628,24 @@ window.addEventListener('hashchange', () => {
     window.history.replaceState(null,'',activeHash || '#overview');
     return;
   }
+  if (route().page!=='backup') {
+    pendingBackup = null;
+    backupRead++;
+  }
   render(true);
 });
 window.addEventListener('storage', event => {
   if (event.key !== key && event.key !== null) return;
   load();
   if (!screen.querySelector('form[data-edited="true"]')) render();
+});
+function refreshReminderDate() {
+  const {page,group} = route();
+  if (renderedDay!==dateKey() && (page==='overview' || (page==='questionnaires' && !group))) render();
+}
+window.addEventListener('focus',refreshReminderDate);
+document.addEventListener('visibilitychange',() => {
+  if (!document.hidden) refreshReminderDate();
 });
 load();
 render();
