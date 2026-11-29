@@ -49,3 +49,5 @@ button:disabled{cursor:default;opacity:.56}
   .report-table td,.report-table th{padding:4px}
   .report-table tr,.report-note{break-inside:avoid}
 }
+
+[hidden]{display:none!important}.layout:has(.sidebar[hidden]){display:block}.layout:has(.sidebar[hidden]) .content{max-width:520px;margin:auto}#tool-form .field{margin:16px 0}progress{width:100%;accent-color:var(--purple);margin-bottom:18px}.entry-notes{white-space:pre-wrap} #vault-form .field{margin:16px 0}
