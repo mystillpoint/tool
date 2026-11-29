@@ -51,3 +51,43 @@ button:disabled{cursor:default;opacity:.56}
 }
 
 [hidden]{display:none!important}.layout:has(.sidebar[hidden]){display:block}.layout:has(.sidebar[hidden]) .content{max-width:520px;margin:auto}#tool-form .field{margin:16px 0}progress{width:100%;accent-color:var(--purple);margin-bottom:18px}.entry-notes{white-space:pre-wrap} #vault-form .field{margin:16px 0}
+
+/* Stillpoint 2.0.1: layout and interaction consistency */
+.overview-respond{margin-bottom:22px}
+.hero{margin-bottom:22px}
+.side-stack{gap:22px}
+.grid>*{min-width:0}
+.questionnaire-charts{grid-template-columns:repeat(2,minmax(0,1fr))}
+input[type=password]{width:100%;min-height:44px;padding:10px 12px;border:1px solid #d6cde3;border-radius:8px;background:var(--paper);color:var(--ink)}
+#vault-form button,#lock-app{min-height:40px}
+#vault-error:not(:empty){color:#9a3555;margin-top:12px;overflow-wrap:anywhere}
+#tool-form textarea{width:100%}
+#tool-form select{width:100%}
+#tool-form .actions{gap:8px}
+.reflection-entry{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}
+.reflection-entry summary,.report-notes summary{cursor:pointer;color:var(--deep);font-weight:650;overflow-wrap:anywhere}
+.reflection-entry[open] summary{margin-bottom:12px}
+.reflection-entry .button{margin-top:8px}
+.section-heading{margin-top:22px;padding-top:16px;border-top:1px solid var(--line)}
+.empty-state{margin-top:14px}
+.entry-notes{overflow-wrap:anywhere;word-break:normal}
+.history-item .actions{margin-top:0}
+.question-link>span:nth-child(2){min-width:0;overflow-wrap:anywhere}
+@media(max-width:950px){.questionnaire-charts{grid-template-columns:1fr}}
+@media(max-width:650px){
+ .sidebar nav{scroll-padding-inline:6px;scrollbar-width:thin}
+ .sidebar nav a{min-height:44px;flex-shrink:0}
+ .topbar{min-height:54px;height:auto;gap:8px;padding-top:5px;padding-bottom:5px}
+ .topbar-actions{gap:6px;flex-shrink:0}
+ .today{display:none}
+ .card-head{flex-wrap:wrap;gap:6px 12px}
+ .card-head .text-button{white-space:normal;min-height:32px}
+ .options:not(.frequency){grid-template-columns:repeat(6,minmax(0,1fr));gap:5px}
+ .options span{min-height:44px}
+ .hero,.overview-respond,.due-card{margin-bottom:16px}
+ .grid,.side-stack{gap:16px}
+ #tool-form .actions .button{flex:1 1 auto}
+ .report-preview .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:360px){.report-preview .metrics{grid-template-columns:1fr}.hero-art{display:none}.topbar{padding-inline:14px}}
+@media print{.report-preview .metrics{grid-template-columns:repeat(5,minmax(0,1fr))}}

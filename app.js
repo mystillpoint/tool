@@ -55,17 +55,17 @@ let period = 30;
 let selectedMetric = 'sleep';
 let announcementTimeout;
 const vaultKey = 'stillpoint-vault-v2';
-let secret, salt, unlocked=false, busy=false;
+let secret, salt, unlocked=false, busy=false, vaultSnapshot=null;
 const bytes = a => Uint8Array.from(atob(a), c=>c.charCodeAt(0));
 const b64 = a => btoa(Array.from(new Uint8Array(a), c=>String.fromCharCode(c)).join(''));
 async function derive(pass,salt) { const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveKey']); return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt']); }
 async function seal(value,k=secret,sa=salt) { const iv=crypto.getRandomValues(new Uint8Array(12)); const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},k,new TextEncoder().encode(JSON.stringify(value))); return {format:'stillpoint-encrypted',version:2,salt:b64(sa),iv:b64(iv),cipher:b64(cipher)}; }
 async function unseal(record,k) { if(record.format!=='stillpoint-encrypted'||record.version!==2) throw Error('Invalid vault'); return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(record.iv)},k,bytes(record.cipher)))); }
 function load() {} // State is loaded only after unlocking.
-async function commit(next) { if(!unlocked||busy) return false; busy=true; try { const record=await seal(next); localStorage.setItem(vaultKey,JSON.stringify(record)); Object.assign(state,next); return true; } catch { announce('Encrypted save failed. Please retry.'); return false; } finally {busy=false;} }
+async function commit(next) { if(!unlocked||busy){announce('Please wait for the current save to finish.');return false;} busy=true; try { const record=await seal(next); if(!unlocked||localStorage.getItem(vaultKey)!==vaultSnapshot) throw Error('Vault changed'); const encoded=JSON.stringify(record);localStorage.setItem(vaultKey,encoded);vaultSnapshot=encoded; Object.assign(state,next); return true; } catch { announce('Encrypted save failed. Please retry.'); return false; } finally {busy=false;} }
 async function persist(group,day,entry) { const next=structuredClone(state); if(entry===null) delete next[group][day]; else next[group][day]=entry; return commit(next); }
 function gate() { unlocked=false; document.querySelector('.sidebar').hidden=true; document.querySelector('.topbar').hidden=true; screen.innerHTML=intro('Stillpoint','Your private mental health companion.')+`<section class="card"><h2>${localStorage.getItem(vaultKey)?'Unlock your vault':'Create your private vault'}</h2><p>Use a passphrase of at least 12 characters. It cannot be recovered. Existing Stillpoint entries will be encrypted on this device.</p><form id="vault-form"><label class="field">Passphrase<input name="pass" type="password" required minlength="12" autocomplete="off"></label>${localStorage.getItem(vaultKey)?'':'<label class="field">Confirm passphrase<input name="confirm" type="password" required minlength="12"></label>'}<button class="button">Continue</button><p id="vault-error" role="alert"></p></form></section>`; }
-async function unlock(form) { if(busy)return; busy=true; const button=form.querySelector('button');button.disabled=true; try { const pass=form.elements.pass.value; const raw=localStorage.getItem(vaultKey); if(raw){const record=JSON.parse(raw);salt=bytes(record.salt);secret=await derive(pass,salt);Object.assign(state,await unseal(record,secret));}else{if(pass!==form.elements.confirm.value)throw Error('Passphrases do not match.');salt=crypto.getRandomValues(new Uint8Array(16));secret=await derive(pass,salt);const old=JSON.parse(localStorage.getItem(key)||'{}');Object.assign(state,old);const record=await seal(state);localStorage.setItem(vaultKey,JSON.stringify(record));await unseal(JSON.parse(localStorage.getItem(vaultKey)),secret);} localStorage.removeItem(key); unlocked=true;document.querySelector('.sidebar').hidden=false;document.querySelector('.topbar').hidden=false;render(true); }catch(e){form.querySelector('#vault-error').textContent=e.message==='Passphrases do not match.'?e.message:'Unable to unlock or create vault. Check your passphrase and browser storage.';secret=null;}finally{busy=false;button.disabled=false;} }
+async function unlock(form) { if(busy)return; busy=true; const button=form.querySelector('button');button.disabled=true;button.textContent='Working…'; try { const pass=form.elements.pass.value; const raw=localStorage.getItem(vaultKey); if(raw){const record=JSON.parse(raw);salt=bytes(record.salt);secret=await derive(pass,salt);Object.assign(state,verifiedBackup({format:'stillpoint-backup',version:1,entries:await unseal(record,secret)}));}else{if(pass!==form.elements.confirm.value)throw Error('Passphrases do not match.');salt=crypto.getRandomValues(new Uint8Array(16));secret=await derive(pass,salt);const old=JSON.parse(localStorage.getItem(key)||'{}');Object.assign(state,verifiedBackup({format:'stillpoint-backup',version:1,entries:{daily:{},phq:{},gad:{},...old}}));const record=await seal(state);localStorage.setItem(vaultKey,JSON.stringify(record));await unseal(JSON.parse(localStorage.getItem(vaultKey)),secret);localStorage.removeItem(key);} vaultSnapshot=localStorage.getItem(vaultKey);unlocked=true;document.querySelector('.sidebar').hidden=false;document.querySelector('.topbar').hidden=false;render(true); }catch(e){form.querySelector('#vault-error').textContent=e.message==='Passphrases do not match.'?e.message:'Unable to unlock or create vault. Check your passphrase and browser storage.';secret=null;}finally{busy=false;button.disabled=false;button.textContent='Continue';} }
 function announce(message) {
   const status = document.querySelector('#announcement');
   status.textContent = message;
@@ -149,7 +149,7 @@ function overview() {
     <h2>${saved?'Today’s check-in is saved':'How was your day?'}</h2><p>Record your mood, anxiety, daily functioning, and sleep in about a minute.</p>
     <a class="button" href="#checkin">${saved?'Edit today’s check-in':'Start today’s check-in'} ${icon('arrow')}</a></div>
     <svg class="hero-art" viewBox="0 0 164 114" aria-hidden="true"><circle class="halo" cx="92" cy="56" r="42"/><circle class="halo" cx="92" cy="56" r="32"/><path d="M92 21c1 22 14 34 35 35-21 1-34 14-35 36-1-22-14-35-35-36 21-1 34-13 35-35ZM43 15v18m-9-9h18m93 47v14m-7-7h14M46 83v12m-6-6h12"/><circle cx="134" cy="27" r="3"/></svg></section>
-    <section class="card"><h2>Respond</h2><p>Take a moment for yourself with a guided exercise.</p><a class="button secondary" href="#respond">Open tools</a></section>${due?questionnaireCard:''}
+    <section class="card overview-respond"><h2>Respond</h2><p>Take a moment for yourself with a guided exercise.</p><a class="button secondary" href="#respond">Open tools</a></section>${due?questionnaireCard:''}
     <div class="grid">${symptomCard(14,true)}<div class="side-stack">
     ${due?'':questionnaireCard}
     <section class="card"><div class="card-head"><h2>Recent activity</h2><a class="text-button" href="#history">View history →</a></div>
@@ -224,7 +224,7 @@ function trends() {
     <label><span class="hint">Metric </span><select id="metric" aria-label="Metric"><option value="sleep">Sleep</option><option value="overwhelm" ${selectedMetric==='overwhelm'?'selected':''}>Overwhelm</option></select></label></div>
     ${legend([series])}${chart([series],period,metric.max || 10,metric.unit,true)}
     <div class="metrics"><div><strong>${latest.value===null?'—':latest.value.toFixed(1)+(metric.unit||'')}</strong>${metric.label} · ${latest.count} of 7 days logged</div></div></section>
-    <div class="grid">${assessments.join('')}</div>
+    <div class="grid questionnaire-charts">${assessments.join('')}</div>
     <p class="muted">Questionnaire charts show recorded scores over at least 30 days.</p></div>`;
 }
 function historyRow(group,day) {
@@ -246,7 +246,7 @@ function history() {
   <section class="card"><div class="card-head"><h2>Daily entries</h2>${checkins.length?'<button class="text-button" data-export="daily">Download CSV</button>':''}</div>
   ${checkins.length ? checkins.map(day=>historyRow('daily',day)).join('') : '<p>No daily check-ins yet.</p>'}</section>
   <section class="card"><div class="card-head"><h2>Questionnaire scores</h2>${assessments.length?'<button class="text-button" data-export="scores">Download CSV</button>':''}</div>
-  ${assessments.length?assessments.map(({group,day})=>historyRow(group,day)).join(''):'<p>No questionnaire scores yet.</p>'}</section></div>`;
+  ${assessments.length?assessments.map(({group,day})=>historyRow(group,day)).join(''):'<p>No questionnaire scores yet.</p>'}</section><section class="card"><h2>Therapeutic reflections</h2><p>Review saved exercises and daily behaviour logs.</p><a class="button secondary" href="#respond/history">View reflection history ${icon('arrow')}</a></section></div>`;
 }
 function csvCell(value) {
   let text = String(value ?? '');
@@ -299,8 +299,10 @@ function reportAverages(days) {
     return `${mean.toFixed(1)}${metric.unit || '/10'}`;
   });
 }
+const reflectionDay = r => dateKey(new Date(r.createdAt));
+const answerLabel = (tool,k) => k==='before'?'Intensity before (0–10)':k==='after'?'Intensity after (0–10)':tools[tool]?.steps.flatMap(s=>s.fields).find(f=>f[0]===k)?.[1]||k;
 function reportNotes(days) {
-  return [...Object.entries(state.reflections).filter(([,r])=>r.createdAt?.slice(0,10)>=reportRange.start&&r.createdAt?.slice(0,10)<=reportRange.end).map(([id,r])=>({id:'reflection/'+id,day:r.createdAt.slice(0,10),label:tools[r.tool]?.title||'Reflection',text:Object.entries(r.answers).map(([k,v])=>`${tools[r.tool]?.steps.flatMap(s=>s.fields).find(f=>f[0]===k)?.[1]||k}: ${v}`).join('\n')})),...days.flatMap(day => ['notes','motivation'].flatMap(field => {
+  return [...Object.entries(state.reflections).filter(([,r])=>reflectionDay(r)>=reportRange.start&&reflectionDay(r)<=reportRange.end).map(([id,r])=>({id:'reflection/'+id,day:reflectionDay(r),label:tools[r.tool]?.title||'Reflection',text:Object.entries(r.answers).filter(([,v])=>v!==''&&v!=null).map(([k,v])=>`${answerLabel(r.tool,k)}: ${v}`).join('\n')})).filter(note=>note.text),...days.flatMap(day => ['notes','motivation'].flatMap(field => {
     const text = state.daily[day][field];
     return text ? [{id:`${day}/${field}`, day, label:field==='notes'?'Daily note':'Motivation', text}] : [];
   }))];
@@ -352,9 +354,9 @@ function summary() {
         <p class="notice support" id="summary-error" role="status"></p>
       </form>
       <details class="report-notes" ${notes.some(note=>selectedReportNotes.has(note.id))?'open':''}>
-        <summary>Choose notes and motivation examples</summary>
-        ${notes.length ? `<div class="note-selection">${notes.map(note=>`<label><input type="checkbox" value="${note.id}" data-report-note ${selectedReportNotes.has(note.id)?'checked':''}>
-          <span><strong>${displayDate(note.day)} · ${note.label}</strong><span class="entry-notes">${escapeHtml(note.text)}</span></span></label>`).join('')}</div>` : '<p class="hint">No notes in this date range.</p>'}
+        <summary>Choose notes, motivation examples and reflections</summary>
+        ${notes.length ? `<div class="note-selection">${notes.map(note=>`<label><input type="checkbox" value="${escapeHtml(note.id)}" data-report-note ${selectedReportNotes.has(note.id)?'checked':''}>
+          <span><strong>${displayDate(note.day)} · ${note.label}</strong><span class="entry-notes">${escapeHtml(note.text)}</span></span></label>`).join('')}</div>` : '<p class="hint">No notes or reflections in this date range.</p>'}
       </details>
       <div class="actions"><button class="button" id="print-report" type="button">Print / Save as PDF</button></div>
     </section>
@@ -398,11 +400,11 @@ function backupPage() {
   <div class="stack">
     <section class="card"><h2>Download backup</h2><p>The JSON file includes daily entries, notes, motivation examples, and individual questionnaire answers, reflections, drafts and behavioural entries. It is encrypted with your current vault passphrase.</p>
     <button type="button" class="button" id="download-backup" ${storageError?'disabled':''}>Download backup</button></section>
-    <section class="card"><h2>Restore from a backup</h2><p>Restore adds missing entries. When an entry of the same type already exists for a date, the current entry takes precedence.</p>
+    <section class="card"><h2>Restore from a backup</h2><p>Restore adds missing entries. Existing daily entries and questionnaires for the same date, reflections with the same ID, and drafts for the same tool are kept.</p>
     <label class="field"><span>Select a Stillpoint JSON backup</span><input type="file" id="backup-file" accept=".json,application/json"></label>
     <p class="notice support" id="backup-error" role="status"></p>
     ${counts?`<div class="notice" id="restore-preview" tabindex="-1"><strong>Restore preview</strong>
-    <p>${counts.added} ${counts.added===1?'entry will':'entries will'} be added. ${counts.kept} ${counts.kept===1?'existing entry shares':'existing entries share'} a date and type with the backup and will be kept.</p>
+    <p>${counts.added} ${counts.added===1?'entry will':'entries will'} be added. ${counts.kept} ${counts.kept===1?'existing entry matches':'existing entries match'} entries in the backup and will be kept.</p>
     <div class="actions"><button type="button" class="button" id="restore-backup" ${!counts.added||storageError?'disabled':''}>Restore entries</button>
     <button type="button" class="button secondary" id="cancel-restore">Cancel</button></div></div>`:''}
     </section>
@@ -412,7 +414,8 @@ async function makeBackup() {
   load();
   if (storageError) return announce('Unable to read the entries for this backup.');
   const contents = {format:'stillpoint-backup',version:1,exportedAt:new Date().toISOString(),entries:state};
-  downloadFile(JSON.stringify(await seal(contents),null,2),'application/json','stillpoint-backup-'+dateKey()+'.json');
+  try {downloadFile(JSON.stringify(await seal(contents),null,2),'application/json','stillpoint-backup-'+dateKey()+'.json');}
+  catch {announce('Backup could not be created. Your saved data has not changed.');}
 }
 function verifiedBackup(backup) {
   const object = value => value !== null && typeof value==='object' && !Array.isArray(value);
@@ -444,6 +447,39 @@ function verifiedBackup(backup) {
       }
     }
   }
+  // New groups are optional in backups from earlier versions.
+  const validDate = d => typeof d==='string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && d>='1900-01-01' && dateKey(parseDay(d))===d;
+  const validId = id => /^[a-zA-Z0-9-]{1,100}$/.test(id) && !['constructor','prototype'].includes(id);
+  const answersFor = (id,answers) => {
+    assert(Object.hasOwn(tools,id) && object(answers));
+    const allowed = new Set(['before','after',...tools[id].steps.flatMap(step=>step.fields.map(f=>f[0]))]);
+    const out = {};
+    for(const [k,v] of Object.entries(answers)) {
+      assert(allowed.has(k));
+      if(k==='before'||k==='after') {assert(v==='' || v==null || (typeof v==='string'||typeof v==='number') && /^([0-9]|10)$/.test(String(v)));out[k]=v==null?'':String(v);}
+      else {assert(typeof v==='string');out[k]=v;}
+    }
+    return out;
+  };
+  for(const group of ['reflections','drafts','behaviour']) {
+    entries[group]={};
+    const rows=backup.entries[group];
+    if(rows===undefined)continue;
+    assert(object(rows));
+    for(const [id,r] of Object.entries(rows)) {
+      assert(validId(id) && object(r));
+      if(group==='reflections') {
+        assert(typeof r.createdAt==='string' && Number.isFinite(Date.parse(r.createdAt)));
+        entries[group][id]={tool:r.tool,createdAt:new Date(r.createdAt).toISOString(),answers:answersFor(r.tool,r.answers)};
+      } else if(group==='drafts') {
+        assert(Object.hasOwn(tools,id) && Number.isInteger(r.step) && r.step>=0 && r.step<tools[id].steps.length);
+        entries[group][id]={step:r.step,answers:answersFor(id,r.answers)};
+      } else {
+        assert(validDate(id) && Number.isSafeInteger(r.count) && r.count>=0 && (r.notes==null||typeof r.notes==='string'));
+        entries[group][id]={count:r.count,notes:r.notes??''};
+      }
+    }
+  }
   return entries;
 }
 async function readBackup(file) {
@@ -454,7 +490,7 @@ async function readBackup(file) {
   const error = document.querySelector('#backup-error');
   error.textContent = 'Reading backup…';
   try {
-    let raw=JSON.parse(await file.text()); if(raw.format==='stillpoint-encrypted'){const pass=prompt('Enter the passphrase used to encrypt this backup.');if(pass===null)return;raw=await unseal(raw,await derive(pass,bytes(raw.salt)));} const entries=verifiedBackup(raw); for(const g of ['reflections','drafts','behaviour']){if(raw.entries[g] && typeof raw.entries[g]==='object'&&!Array.isArray(raw.entries[g])) entries[g]=Object.fromEntries(Object.entries(raw.entries[g]).filter(([k,v])=>/^[a-zA-Z0-9-]+$/.test(k)&&v&&typeof v==='object'));}
+    let raw=JSON.parse(await file.text()); if(raw.format==='stillpoint-encrypted'){const pass=prompt('Enter the passphrase used to encrypt this backup.');if(pass===null){if(read===backupRead && route().page==='backup')error.textContent='Restore cancelled.';return;}raw=await unseal(raw,await derive(pass,bytes(raw.salt)));} const entries=verifiedBackup(raw);
     if (read!==backupRead || route().page!=='backup') return;
     pendingBackup = entries;
     render(false,'restore-preview');
@@ -478,7 +514,7 @@ async function restoreBackup() {
     render(false,'backup-file');
     announce(`Restored ${counts.added} ${counts.added===1?'entry':'entries'}. Existing entries were kept.`);
   } catch {
-    document.querySelector('#backup-error').textContent = 'Could not save the restored entries. Check that this browser allows site storage and has enough space.';
+    const error=document.querySelector('#backup-error');if(error)error.textContent = 'Could not save the restored entries. Check that this browser allows site storage and has enough space.';
   }
 }
 
@@ -507,6 +543,7 @@ function render(navigate = false, focusId = '') {
     screen.querySelector('h1')?.focus({preventScroll:true});
   }
   if (focusId) document.getElementById(focusId)?.focus();
+  if(navigate){const nav=document.querySelector('nav'),link=nav.querySelector('a[aria-current]');if(link&&nav.scrollWidth>nav.clientWidth)nav.scrollLeft=Math.max(0,link.offsetLeft-nav.offsetLeft-8);}
   activeHash = location.hash;
   renderedDay = dateKey();
 }
@@ -548,9 +585,10 @@ screen.addEventListener('change', event => {
   } else updateAssessment();
 });
 screen.addEventListener('input', event => {
-  if(event.target.form?.id==='tool-form')event.target.form.dataset.edited='true';
+  if(['tool-form','behaviour-form'].includes(event.target.form?.id))event.target.form.dataset.edited='true';
   if (event.target.form?.dataset.group && event.target.name!=='date') event.target.form.dataset.edited = 'true';
 });
+document.querySelector('nav a[href="#respond"]').addEventListener('click',event=>{if(location.hash==='#respond'&&toolId){event.preventDefault();if(busy)return;if(screen.querySelector('form[data-edited="true"]')&&!confirm('Leave this exercise and discard unsaved changes?'))return;toolId=null;render(true);}});
 screen.addEventListener('click', async event => {
   const button = event.target.closest('button');
   if (!button) return;
@@ -559,6 +597,7 @@ screen.addEventListener('click', async event => {
   if (button.id==='download-backup') return makeBackup();
   if (button.id==='restore-backup') return restoreBackup();
   if (button.id==='cancel-restore') {
+    backupRead++;
     pendingBackup = null;
     render(false,'backup-file');
     return;
@@ -611,13 +650,14 @@ screen.addEventListener('submit', async event => {
   announce(message);
 });
 window.addEventListener('hashchange', () => {
-  if (location.hash === activeHash) return;
+  if (!unlocked || location.hash === activeHash) return;
+  if (busy) { window.history.replaceState(null,'',activeHash || '#overview'); announce('A save is in progress. Please try again.'); return; }
   const form = screen.querySelector('form[data-edited="true"]');
   if (form && !confirm('Leave this page and discard unsaved changes?')) {
     window.history.replaceState(null,'',activeHash || '#overview');
     return;
   }
-  if(route().page!=='respond')toolId=null;
+  toolId=null;
   if (route().page!=='backup') {
     pendingBackup = null;
     backupRead++;
@@ -625,8 +665,19 @@ window.addEventListener('hashchange', () => {
   render(true);
 });
 window.addEventListener('storage', event => {
-  if(event.key===vaultKey && unlocked){location.reload();}
+  if(event.key===vaultKey && unlocked){lockVault(true);}
 });
+function lockVault(external=false) {
+  if(!unlocked)return;
+  if(!external && busy){announce('A save is in progress. Please try again.');return;}
+  if(!external && screen.querySelector('form[data-edited="true"]') && !confirm('Lock and discard unsaved changes?'))return;
+  unlocked=false;secret=null;salt=null;vaultSnapshot=null;toolId=null;pendingBackup=null;backupRead++;selectedReportNotes.clear();reportRange={start:dateAdd(dateKey(),-29),end:dateKey()};
+  for(const group of Object.keys(state))state[group]={};
+  gate();screen.querySelector('input[name=pass]')?.focus();
+  if(external)announce('Vault changed in another tab. Unlock again to see the latest data.');
+}
+document.getElementById('lock-app').addEventListener('click',()=>lockVault());
+window.addEventListener('beforeunload',event=>{if(unlocked && (busy || screen.querySelector('form[data-edited="true"]'))){event.preventDefault();event.returnValue='';}});
 function refreshReminderDate() {
   const {page,group} = route();
   if (renderedDay!==dateKey() && (page==='overview' || (page==='questionnaires' && !group))) render();
@@ -643,12 +694,12 @@ const tools = {
 };
 let toolId=null;
 const rating=(name,label,value)=>`<label class="field">${label}<select name="${name}"><option value="">Not rated</option>${Array.from({length:11},(_,i)=>`<option value="${i}" ${String(value)===String(i)?'selected':''}>${i}/10</option>`).join('')}</select></label>`;
-function respond(){if(toolId && tools[toolId] && state.drafts[toolId]){const t=tools[toolId],d=state.drafts[toolId],i=d.step,st=t.steps[i];return intro(t.title,`Step ${i+1} of ${t.steps.length}`)+`<section class="card"><progress max="${t.steps.length}" value="${i+1}"></progress><h2>${st.name}</h2><p>${st.desc||''}</p>${st.example?`<p class="notice">${escapeHtml(st.example)}</p>`:''}<form id="tool-form">${i===0?rating('before','Intensity before',d.answers.before):''}${st.fields.map(([k,q])=>`<label class="field">${q}<textarea name="${k}" rows="3">${escapeHtml(d.answers[k])}</textarea></label>`).join('')}${i===t.steps.length-1?rating('after','Intensity now',d.answers.after):''}<p class="hint">All responses are optional. Drafts save when you navigate using these buttons.</p><div class="actions">${i?'<button class="button secondary" value="back">Back</button>':''}<button class="button secondary" value="pause">Save draft & exit</button>${i===t.steps.length-1?'<button class="button" value="save">Save reflection</button><button class="button secondary" value="discard">Finish without saving</button>':'<button class="button" value="next">Continue</button>'}</div></form></section>`;}
-return intro('Respond','Choose a guided exercise. You can skip any question.')+`<div class="stack">${Object.entries(tools).map(([id,t])=>`<section class="card"><h2>${t.title}</h2><p>${t.desc}</p><button class="button" data-tool-action="start" data-id="${id}">${state.drafts[id]?'Resume draft':'Begin'}</button></section>`).join('')}<section class="card"><h2>Optional daily behaviour log</h2><form id="behaviour-form"><label class="field">Date<input type="date" name="day" value="${dateKey()}" max="${dateKey()}" required></label><label class="field">Number of times acted on an urge<input type="number" name="count" min="0" step="1" required></label><label class="field">Type or notes (optional)<textarea name="notes"></textarea></label><button class="button">Save daily log</button></form></section>${reflectionHistory()}</div>`;}
-function reflectionHistory(){const rows=Object.entries(state.reflections).sort((a,b)=>String(b[1].createdAt).localeCompare(String(a[1].createdAt)));const pairs=rows.filter(([,r])=>r.tool==='urge'&&r.answers&&r.answers.before!==''&&r.answers.after!==''&&r.answers.before!=null&&r.answers.after!=null);const avg=k=>pairs.length?(pairs.reduce((n,[,r])=>n+Number(r.answers[k]),0)/pairs.length).toFixed(1):'—';return `<section class="card"><h2>Reflection history</h2><p>Urge intensity averages (paired ratings, ${pairs.length} exercises): ${avg('before')} before · ${avg('after')} after.</p><button class="button secondary" data-tool-action="export">Export reflections and behaviour CSV</button>${rows.map(([id,r])=>`<details><summary>${escapeHtml(tools[r.tool]?.title||'Reflection')} · ${escapeHtml(r.createdAt?.slice(0,10))}</summary>${Object.entries(r.answers||{}).map(([k,v])=>`<p><strong>${escapeHtml(tools[r.tool]?.steps.flatMap(s=>s.fields).find(f=>f[0]===k)?.[1]||k)}</strong><br>${escapeHtml(v)}</p>`).join('')}<button class="button secondary" data-tool-action="delete" data-id="${escapeHtml(id)}">Delete</button></details>`).join('')}<h3>Behaviour logs</h3>${Object.entries(state.behaviour).sort().reverse().map(([day,r])=>`<p>${escapeHtml(day)} · ${escapeHtml(r.count)} · ${escapeHtml(r.notes)} <button class="text-button" data-tool-action="delete-behaviour" data-id="${escapeHtml(day)}">Delete</button></p>`).join('')}</section>`;}
-async function toolAction(b){const id=b.dataset.id,a=b.dataset.toolAction;if(a==='start'&&tools[id]){if(!state.drafts[id]&&!await persist('drafts',id,{step:0,answers:{}}))return;toolId=id;render(true);}else if(a==='delete'&&confirm('Delete this reflection?')){if(await persist('reflections',id,null))render();}else if(a==='delete-behaviour'&&confirm('Delete this log?')){if(await persist('behaviour',id,null))render();}else if(a==='export'&&confirm('CSV files are unencrypted. Continue?')){const rows=[['Date','Tool','Field','Value'],...Object.values(state.reflections).flatMap(r=>Object.entries(r.answers).map(([k,v])=>[r.createdAt,r.tool,k,v])),...Object.entries(state.behaviour).flatMap(([day,r])=>Object.entries(r).map(([k,v])=>[day,'behaviour',k,v]))];downloadFile(rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv','stillpoint-reflections.csv');}}
-async function toolSubmit(form,button){const a=button?.value||'next',id=toolId,d=structuredClone(state.drafts[id]);Object.assign(d.answers,Object.fromEntries(new FormData(form)));const next=structuredClone(state);if(a==='save'){next.reflections[crypto.randomUUID()]={tool:id,createdAt:new Date().toISOString(),answers:d.answers};delete next.drafts[id];}else if(a==='discard'){if(!confirm('Discard this reflection and its draft?'))return;delete next.drafts[id];}else{d.step=Math.max(0,Math.min(tools[id].steps.length-1,d.step+(a==='next'?1:a==='back'?-1:0)));next.drafts[id]=d;}if(!await commit(next))return;form.dataset.edited='false';if(['save','discard','pause'].includes(a))toolId=null;render(true);}
-async function saveBehaviour(form){const d=new FormData(form),day=d.get('day');if(!validDay(day))return;if(state.behaviour[day]&&!confirm('Replace the existing log for this day?'))return;if(await persist('behaviour',day,{count:Number(d.get('count')),notes:d.get('notes')})){render();announce('Behaviour log saved.');}}
+function respond(){if(location.hash==='#respond/history')return intro('Reflection history','Review your saved exercises and optional behaviour logs.')+`<div class="stack">${reflectionHistory()}<div><a class="button secondary" href="#respond">Back to tools</a></div></div>`;if(toolId && tools[toolId] && state.drafts[toolId]){const t=tools[toolId],d=state.drafts[toolId],i=d.step,st=t.steps[i];return intro(t.title,`Step ${i+1} of ${t.steps.length}`)+`<section class="card form-card"><progress aria-label="Exercise progress" max="${t.steps.length}" value="${i+1}"></progress><h2>${st.name}</h2><p>${st.desc||''}</p>${st.example?`<p class="notice">${escapeHtml(st.example)}</p>`:''}<form id="tool-form">${i===0?rating('before','Intensity before',d.answers.before):''}${st.fields.map(([k,q])=>`<label class="field">${q}<textarea name="${k}" rows="3">${escapeHtml(d.answers[k])}</textarea></label>`).join('')}${i===t.steps.length-1?rating('after','Intensity now',d.answers.after):''}<p class="hint">All responses are optional. Drafts save when you navigate using these buttons.</p><div class="actions">${i?'<button class="button secondary" value="back">Back</button>':''}<button class="button secondary" value="pause">Save draft & exit</button>${i===t.steps.length-1?'<button class="button" value="save">Save reflection</button><button class="button secondary" value="discard">Finish without saving</button>':'<button class="button" value="next">Continue</button>'}</div></form></section>`;}
+return intro('Respond','Choose a guided exercise. You can skip any question.')+`<div class="stack">${Object.entries(tools).map(([id,t])=>`<section class="card"><h2>${t.title}</h2><p>${t.desc}</p><div class="actions"><button class="button" data-tool-action="start" data-id="${id}">${state.drafts[id]?'Resume draft':'Begin'}</button>${state.drafts[id]?`<button class="text-button danger" data-tool-action="discard-draft" data-id="${id}">Delete draft</button>`:''}</div></section>`).join('')}<section class="card"><h2>Optional daily behaviour log</h2><form id="behaviour-form"><label class="field">Date<input type="date" name="day" value="${dateKey()}" max="${dateKey()}" required></label><label class="field">Number of times acted on an urge<input type="number" name="count" min="0" step="1" required></label><label class="field">Type or notes (optional)<textarea name="notes"></textarea></label><button class="button">Save daily log</button></form></section><section class="card"><h2>Reflection history</h2><p>Review saved reflections, behaviour logs and intensity ratings.</p><a class="button secondary" href="#respond/history">View history ${icon('arrow')}</a></section></div>`;}
+function reflectionHistory(){const rows=Object.entries(state.reflections).sort((a,b)=>String(b[1].createdAt).localeCompare(String(a[1].createdAt)));const pairs=rows.filter(([,r])=>r.tool==='urge'&&r.answers&&r.answers.before!==''&&r.answers.after!==''&&r.answers.before!=null&&r.answers.after!=null);const avg=k=>pairs.length?(pairs.reduce((n,[,r])=>n+Number(r.answers[k]),0)/pairs.length).toFixed(1):'—';return `<section class="card"><h2>Reflection history</h2><p>Urge intensity averages (paired ratings, ${pairs.length} exercises): ${avg('before')} before · ${avg('after')} after.</p><button class="button secondary" data-tool-action="export">Export reflections and behaviour CSV</button>${rows.length?'':'<p class="empty-state">No saved reflections yet.</p>'}${rows.map(([id,r])=>`<details class="reflection-entry"><summary>${escapeHtml(tools[r.tool]?.title||'Reflection')} · ${escapeHtml(displayDate(reflectionDay(r)))}</summary>${Object.entries(r.answers||{}).filter(([,v])=>v!==''&&v!=null).map(([k,v])=>`<p class="entry-notes"><strong>${escapeHtml(answerLabel(r.tool,k))}</strong><br>${escapeHtml(v)}</p>`).join('')}<button class="button secondary" data-tool-action="delete" data-id="${escapeHtml(id)}">Delete</button></details>`).join('')}<h3 class="section-heading">Behaviour logs</h3>${Object.keys(state.behaviour).length?'':'<p>No behaviour logs yet.</p>'}${Object.entries(state.behaviour).sort().reverse().map(([day,r])=>`<p class="entry-notes">${escapeHtml(displayDate(day))} · ${escapeHtml(r.count)} · ${escapeHtml(r.notes)} <button class="text-button" data-tool-action="delete-behaviour" data-id="${escapeHtml(day)}">Delete</button></p>`).join('')}</section>`;}
+async function toolAction(b){const id=b.dataset.id,a=b.dataset.toolAction;if(a==='start'&&tools[id]){if(screen.querySelector('form[data-edited="true"]')&&!confirm('Discard unsaved behaviour log changes?'))return;if(!state.drafts[id]&&!await persist('drafts',id,{step:0,answers:{}}))return;toolId=id;render(true);}else if(a==='discard-draft'&&confirm('Delete this unfinished draft?')&&(!screen.querySelector('form[data-edited="true"]')||confirm('Discard unsaved behaviour log changes?'))){if(await persist('drafts',id,null))render();}else if(a==='delete'&&confirm('Delete this reflection?')){if(await persist('reflections',id,null))render();}else if(a==='delete-behaviour'&&confirm('Delete this log?')){if(await persist('behaviour',id,null))render();}else if(a==='export'&&confirm('CSV files are unencrypted. Continue?')){const rows=[['Date','Tool','Field','Value'],...Object.values(state.reflections).flatMap(r=>Object.entries(r.answers).map(([k,v])=>[r.createdAt,r.tool,k,v])),...Object.entries(state.behaviour).flatMap(([day,r])=>Object.entries(r).map(([k,v])=>[day,'behaviour',k,v]))];downloadFile(rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv','stillpoint-reflections.csv');}}
+async function toolSubmit(form,button){const a=button?.value||'next',id=toolId,d=structuredClone(state.drafts[id]);Object.assign(d.answers,Object.fromEntries(new FormData(form)));const next=structuredClone(state);if(a==='save'){next.reflections[crypto.randomUUID()]={tool:id,createdAt:new Date().toISOString(),answers:d.answers};delete next.drafts[id];}else if(a==='discard'){if(!confirm('Discard this reflection and its draft?'))return;delete next.drafts[id];}else{d.step=Math.max(0,Math.min(tools[id].steps.length-1,d.step+(a==='next'?1:a==='back'?-1:0)));next.drafts[id]=d;}if(!await commit(next))return;form.dataset.edited='false';if(['save','discard','pause'].includes(a))toolId=null;render(true);if(a==='save')announce('Reflection saved.');else if(a==='discard')announce('Reflection discarded.');else if(a==='pause')announce('Draft saved.');}
+async function saveBehaviour(form){const d=new FormData(form),day=d.get('day');if(!validDay(day)||!Number.isSafeInteger(Number(d.get('count')))||Number(d.get('count'))<0){announce('Choose a valid date and nonnegative whole number.');return;}if(state.behaviour[day]&&!confirm('Replace the existing log for this day?'))return;if(await persist('behaviour',day,{count:Number(d.get('count')),notes:d.get('notes')})){form.dataset.edited='false';render();announce('Behaviour log saved.');}}
 
 gate();
 

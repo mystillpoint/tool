@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Stillpoint",
   "short_name": "Stillpoint",
-  "description": "Daily mental health check-ins, questionnaires, and trends.",
+  "description": "Private mental health check-ins, guided exercises, questionnaires, and trends.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

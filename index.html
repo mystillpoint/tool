@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="A private daily check-in and symptom tracker.">
+<meta name="description" content="A private mental health companion for monitoring, responding, and reflecting.">
 <title>Stillpoint · Mental health tracker</title>
 <meta name="theme-color" content="#f8f7fc">
 <link rel="manifest" href="./manifest.webmanifest">
@@ -38,10 +38,10 @@
 <a href="#summary"><svg><use href="#i-list"/></svg>Summary</a>
 <a href="#history"><svg><use href="#i-clock"/></svg>History</a>
 </nav>
-<div class="privacy"><svg><use href="#i-lock"/></svg><div><strong>Stored on this device</strong><p>Encrypted on this device. Clearing site data erases them.</p></div></div>
+<div class="privacy"><svg><use href="#i-lock"/></svg><div><strong>Stored on this device</strong><p>Your entries are encrypted locally. Clearing site data erases them.</p></div></div>
 </aside>
 <main id="main">
-<header class="topbar"><span id="crumb">Overview</span><div class="topbar-actions"><button class="button secondary" onclick="location.reload()" type="button">Lock</button><span class="today" id="today"></span><button id="install-app" class="button secondary" type="button" hidden>Install app</button></div></header>
+<header class="topbar"><span id="crumb">Overview</span><div class="topbar-actions"><button class="button secondary" id="lock-app" type="button">Lock</button><span class="today" id="today"></span><button id="install-app" class="button secondary" type="button" hidden>Install app</button></div></header>
 <div class="content" id="screen"></div>
 <div id="announcement" role="status" aria-live="polite"></div>
 <noscript>Enable JavaScript to use the tracker.</noscript>
