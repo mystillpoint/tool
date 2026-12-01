@@ -6,7 +6,7 @@ const screen = document.querySelector('#screen');
 const metrics = [
   {key:'depression', label:'Depression', question:'How much did I feel low, flat, or hopeless today?', color:'#7754b0'},
   {key:'anxiety', label:'Anxiety', question:'How much did I feel worried, tense, or on edge today?', color:'#3c619d'},
-  {key:'impact', label:'Daily functioning', question:'How much did symptoms interfere with work, self-care, or connecting with people?', color:'#376e60'},
+  {key:'impact', label:'Symptom interference', question:'How much did symptoms interfere with work, self-care, or connecting with people?', color:'#376e60'},
   {key:'overwhelm', label:'Overwhelm', question:'How overwhelmed did I feel today?', color:'#aa633c', optional:true},
   {key:'sleep', label:'Sleep', color:'#71657f', max:24, unit:' h'}
 ];
@@ -34,7 +34,7 @@ const forms = {
 };
 const frequency = ['Not at all','Several days','More than half the days','Nearly every day'];
 const difficulty = ['Not difficult at all','Somewhat difficult','Very difficult','Extremely difficult'];
-const titles = {overview:'Home',monitor:'Monitor',reflect:'Reflect',checkin:'Daily check-in',questionnaires:'Questionnaires',trends:'Trends',history:'History',summary:'Appointment summary',backup:'Settings',respond:'Respond'};
+const titles = {overview:'Home',monitor:'Monitor',reflect:'Reflect',checkin:'Daily check-in',questionnaires:'Questionnaires',trends:'Trends',history:'History',summary:'Appointment summary',backup:'Settings',respond:'Respond',events:'Significant events',results:'Questionnaire results'};
 const icon = name => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const dateKey = (date = new Date()) => [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
@@ -47,14 +47,16 @@ const dateAdd = (day, offset) => {
 const displayDate = (day, opts = {month:'short',day:'numeric',year:'numeric'}) => parseDay(day).toLocaleDateString(undefined,opts);
 const sortDays = rows => Object.keys(rows).sort().reverse();
 const total = answers => answers.reduce((sum,value) => sum+value,0);
-const groups = ['daily','phq','gad','reflections','drafts','behaviour'];
+const groups = ['daily','phq','gad','reflections','drafts','behaviour','events'];
 const defaultPrivacy = () => ({idleMinutes:5,backgroundLock:false,backupDays:30,lastBackup:null});
-const state = {daily:{}, phq:{}, gad:{}, reflections:{}, drafts:{}, behaviour:{}, privacy:defaultPrivacy()};
+const state = {daily:{}, phq:{}, gad:{}, reflections:{}, drafts:{}, behaviour:{}, events:{}, privacy:defaultPrivacy()};
 let idleTimer, lastActivity=0, hiddenAt=null, autoLocking=false, pendingEncrypted=null, backupMessage='';
 let storageError = false;
 let activeHash;
 let renderedDay;
 let period = 30;
+let trendMode='average', showEvents=true;
+const eventCategories=['Treatment','Medication','Appointment','Life event','Other'];
 let selectedMetric = 'sleep';
 let announcementTimeout;
 const vaultKey = 'stillpoint-vault-v2';
@@ -93,14 +95,19 @@ function announce(message) {
 }
 const intro = (title, detail) => `<div class="intro"><h1 tabindex="-1">${title}</h1><p>${detail}</p></div>`;
 const legend = series => `<div class="legend">${series.map(({label,color}) => `<span><i class="dot" style="--series:${color}"></i>${label}</span>`).join('')}</div>`;
-function dailyPoints(metric, days, end = dateKey()) {
+function dailyPoints(metric, days, end = dateKey(), mode='average') {
   return Array.from({length:days}, (_, index) => {
-    const day = dateAdd(end, index-days+1);
+    const day = dateAdd(end, index-days+1), raw=state.daily[day]?.[metric.key];
+    if(mode==='daily')return {day,value:Number.isFinite(raw)?raw:null};
     const readings = Array.from({length:7}, (_, offset) => state.daily[dateAdd(day,-offset)]?.[metric.key]).filter(Number.isFinite);
-    return {day,value:readings.length ? readings.reduce((sum,value) => sum+value,0)/readings.length : null,count:readings.length};
+    return {day,value:Number.isFinite(raw)&&readings.length ? readings.reduce((sum,value) => sum+value,0)/readings.length : null,count:readings.length};
   });
 }
-function chart(series, days, max, unit = '', gap = false) {
+function trendSeries(metric,days){return (trendMode==='both'?['daily','average']:[trendMode]).map(mode=>({...metric,label:metric.label+(trendMode==='both'?(mode==='daily'?' · daily':' · 7-day avg'):''),points:dailyPoints(metric,days,dateKey(),mode),dashed:mode==='daily'&&trendMode==='both'}));}
+function latestTrend(metric,days){const mode=trendMode==='daily'?'daily':'average';return dailyPoints(metric,days,dateKey(),mode).filter(p=>p.value!==null).at(-1);}
+function trendSummary(metric,days){const p=latestTrend(metric,days);return `<div><strong>${p?p.value.toFixed(1)+(metric.unit||''):'—'}</strong>${metric.label}${p?`<br>${displayDate(p.day,{month:'short',day:'numeric'})}${p.count!==undefined?' · '+p.count+' of 7 days':''}`:'<br>No ratings in range'}</div>`;}
+
+function chart(series, days, max, unit = '', gap = false, events = false) {
   const end = dateKey();
   const start = dateAdd(end,1-days);
   const indexes = [0,Math.round((days-1)/2),days-1];
@@ -108,7 +115,7 @@ function chart(series, days, max, unit = '', gap = false) {
   const y = value => 142 - value/max*126;
   const lines = [0,.25,.5,.75,1].map(ratio => `<line x1="35" x2="514" y1="${y(ratio*max)}" y2="${y(ratio*max)}" stroke="#ece7f3"/><text x="27" y="${y(ratio*max)+4}" text-anchor="end">${ratio*max}</text>`).join('');
   const labels = indexes.map((index,i) => `<text x="${x(index)}" y="166" text-anchor="${['start','middle','end'][i]}">${displayDate(dateAdd(start,index),{month:'short',day:'numeric'})}</text>`).join('');
-  const paths = series.map(({label,color,points}) => {
+  const paths = series.map(({label,color,points,dashed}) => {
     let previous = false;
     let path = '';
     const dots = points.map((point,index) => {
@@ -121,25 +128,24 @@ function chart(series, days, max, unit = '', gap = false) {
       const detail = point.count === undefined ? '' : ` across ${point.count} of 7 days`;
       return `<circle cx="${x(index)}" cy="${y(point.value)}" r="3" fill="${color}"><title>${label}, ${displayDate(point.day)} — ${point.value.toFixed(1)}${unit}${detail}</title></circle>`;
     }).join('');
-    return `<path d="${path}" fill="none" stroke="${color}" stroke-width="2.2"/>${dots}`;
+    return `<path d="${path}" fill="none" stroke="${color}" stroke-width="2.2" ${dashed?'stroke-dasharray="5 4"':''}/>${dots}`;
   }).join('');
+  const markers=events&&showEvents?Object.entries(state.events).filter(([,e])=>e.day>=start&&e.day<=end):[];
+  const markerDays=[...new Set(markers.map(([,e])=>e.day))];
+  const markerLines=markerDays.map(day=>{const i=Math.round((Date.parse(day)-Date.parse(start))/86400000),px=x(i);return `<line x1="${px}" x2="${px}" y1="16" y2="142" stroke="#376e60" stroke-dasharray="3 4" opacity=".8"/><circle cx="${px}" cy="12" r="3.5" fill="#376e60"><title>${displayDate(day)} · ${markers.filter(([,e])=>e.day===day).length} event(s)</title></circle>`;}).join('');
   const hasPoints = series.some(item => item.points.some(point => point.value !== null));
-  return `<div class="chart-wrap"><svg class="plot" viewBox="0 0 529 175" role="img" aria-label="${series.map(item=>item.label).join(', ')} over the last ${days} days">${lines}${labels}${paths}</svg>
-  ${hasPoints?'':'<div class="empty-chart"><span>Saved entries will appear here.</span></div>'}</div>`;
+  return `<div class="chart-wrap"><svg class="plot" viewBox="0 0 529 175" role="img" aria-label="${series.map(item=>item.label).join(', ')} over the last ${days} days">${lines}${labels}${markerLines}${paths}</svg>
+  ${hasPoints||markers.length?'':'<div class="empty-chart"><span>Saved entries will appear here.</span></div>'}</div>`;
 }
 function symptomCard(days, overview = false) {
-  const series = metrics.slice(0,3).map(metric => ({...metric,points:dailyPoints(metric,days)}));
+  const series = metrics.slice(0,3).flatMap(metric=>trendSeries(metric,days));
   const end = dateKey();
   const count = Object.keys(state.daily).filter(day => day>=dateAdd(end,1-days) && day<=end).length;
-  const averages = series.map(item => {
-    const point = item.points.at(-1);
-    return `<div><strong>${point.value === null?'—':point.value.toFixed(1)}</strong>${item.label}<br>${point.count} of 7 days logged</div>`;
-  }).join('');
-  return `<section class="card"><div class="card-head"><div><h2>Daily symptom trends</h2><p>7-day rolling averages · ratings from 0 to 10</p></div>
-  ${overview?`<a class="text-button" href="#trends">View trends →</a>`:''}</div>
-  ${legend(series)}${chart(series,days,10,'',true)}<div class="tally">${count} ${count === 1?'check-in':'check-ins'} in the past ${days} days</div>
-  ${overview?'':`<div class="metrics">${averages}</div>`}</section>`;
+  return `<section class="card"><div class="card-head"><div><h2>Daily symptom trends</h2><p>${trendMode==='daily'?'Daily ratings':trendMode==='both'?'Daily ratings (dashed) and 7-day averages (solid)':'7-day rolling averages'} · ratings from 0 to 10</p></div></div>
+  ${legend(series)}${chart(series,days,10,'',true,true)}<div class="tally">${count} ${count===1?'check-in':'check-ins'} in the past ${days} days</div>${overview?'':`<div class="metrics">${metrics.slice(0,3).map(m=>trendSummary(m,days)).join('')}</div>`}</section>`;
 }
+function severity(group,score){return score<5?'Minimal':score<10?'Mild':score<15?'Moderate':group==='phq'&&score<20?'Moderately severe':'Severe';}
+
 function questionnaireDue(group) {
   const last = sortDays(state[group])[0];
   return last ? dateAdd(last,14) : null;
@@ -149,7 +155,7 @@ function questionnaireStatus(group) {
   if (!due) return 'Ready to start';
   if (due===dateKey()) return 'Due today';
   const label = displayDate(due,{month:'short',day:'numeric'});
-  return due<dateKey() ? 'Due since '+label : 'Next suggested '+label;
+  const delta=Math.round((Date.parse(due)-Date.parse(dateKey()))/86400000);return delta<0?`Suggested ${-delta} day${delta===-1?'':'s'} ago · ${label}`:`In ${delta} day${delta===1?'':'s'} · ${label}`;
 }
 const toolPresentation = {urge:{icon:'heart',label:'Urge response'},cbt:{icon:'brain',label:'Thought record'},dbt:{icon:'waves',label:'Emotion regulation'}};
 function destination(href, pictogram, title, description, extra='') {
@@ -158,7 +164,7 @@ function destination(href, pictogram, title, description, extra='') {
 function questionnaireLinks() {
   return Object.entries(forms).map(([group,form])=>{
     const last=sortDays(state[group])[0], result=last&&state[group][last];
-    return destination('#questionnaires/'+group,'list',form.name+' · '+form.type,questionnaireStatus(group),result?`<small>Latest score: ${total(result.answers)} / ${form.prompts.length*3}</small>`:'');
+    return destination('#questionnaires/'+group,'list',form.name+' · '+form.type,questionnaireStatus(group),result?`<small>Latest score: ${total(result.answers)} / ${form.prompts.length*3} · ${severity(group,total(result.answers))}</small>`:'');
   }).join('');
 }
 function toolLinks() {
@@ -178,11 +184,13 @@ function overview() {
   </div>`;
 }
 function monitor() {
-  return intro('Monitor','Check in with yourself and track your mental health over time.')+`<div class="stack"><section class="card"><h2>Daily check-in</h2><p>${state.daily[dateKey()]?'Today’s entry is saved. You can update it if needed.':'Record your symptoms, sleep and everyday functioning.'}</p><a class="button" href="#checkin">${state.daily[dateKey()]?'Edit today’s check-in':'Start check-in'} ${icon('arrow')}</a></section><section class="card"><h2>Questionnaires</h2><p>PHQ-9 and GAD-7 are suggested every two weeks.</p><div class="destination-list">${questionnaireLinks()}</div><div class="actions"><a class="button secondary" href="#questionnaires">All questionnaires</a></div></section></div>`;
+  return intro('Monitor','Check in with yourself and track your mental health over time.')+`<div class="stack"><section class="card"><h2>Daily check-in</h2><p>${state.daily[dateKey()]?'Today’s entry is saved. You can update it if needed.':'Record your symptoms, sleep and everyday functioning.'}</p><a class="button" href="#checkin">${state.daily[dateKey()]?'Edit today’s check-in':'Start check-in'} ${icon('arrow')}</a></section><section class="card"><h2>Questionnaires</h2><p>PHQ-9 and GAD-7 are suggested every two weeks.</p><div class="destination-list">${questionnaireLinks()}</div><div class="actions"><a class="button secondary" href="#questionnaires">All questionnaires</a></div></section><section class="card"><h2>Significant events</h2><p>Record treatment sessions, medication changes or life events for context in your trends.</p><a class="button secondary" href="#events">Manage events ${icon('arrow')}</a></section></div>`;
 }
 function reflect() {
   return intro('Reflect','Revisit your experiences and prepare for conversations with your care team.')+`<section class="card"><div class="destination-list">${destination('#trends','chart','Trends','Explore symptom and questionnaire patterns.')}${destination('#history','clock','History','Review saved check-ins and questionnaire results.')}${destination('#respond/history','book','Reflection history','Review saved exercises and behaviour logs.')}${destination('#summary','list','Appointment summary','Prepare a report for your care team.')}</div></section>`;
 }
+const ratingAnchors={depression:['No noticeable low mood','Moderate low mood, flatness or hopelessness','Extremely intense low mood'],anxiety:['No noticeable anxiety','Moderate worry or tension','Extremely intense anxiety'],impact:['No interference','Moderate interference with activities','Extreme interference with everyday activities'],overwhelm:['Not overwhelmed','Moderately overwhelmed','Extremely overwhelmed']};
+function ratingGuide(metric){return `<div class="rating-anchors"><span>0 · ${ratingAnchors[metric.key][0]}</span><span>5 · ${ratingAnchors[metric.key][1]}</span><span>10 · ${ratingAnchors[metric.key][2]}</span></div>`;}
 function options(name, labels, selected, required, css='') {
   return `<div class="options ${css}">${labels.map((label,index) => `<label><input type="radio" name="${name}" value="${index}" ${index===selected?'checked':''} ${required?'required':''}><span>${label}</span></label>`).join('')}</div>`;
 }
@@ -192,9 +200,9 @@ function fieldDate(day) {
 function daily(day) {
   const entry = state.daily[day] || {};
   return intro('Daily check-in','Rate the day as a whole. Aim for around the same time each evening.') + `
-    <form class="card form-card" data-group="daily">${fieldDate(day)}<p class="hint">0 = none · 5 = moderate · 10 = extreme</p>
+    <form class="card form-card" data-group="daily">${fieldDate(day)}<p class="hint">Use the anchors to guide your personal ratings. These are not clinical severity categories. Higher ratings mean more symptoms or interference.</p>
     ${metrics.slice(0,4).map(metric => `<fieldset><legend>${metric.label}${metric.optional?' (optional)':''}</legend><p class="hint">${metric.question}</p>
-    ${options(metric.key,Array.from({length:11},(_,i)=>i),entry[metric.key],!metric.optional)}
+    ${options(metric.key,Array.from({length:11},(_,i)=>i),entry[metric.key],!metric.optional)}${ratingGuide(metric)}
     ${metric.optional?`<button class="text-button" type="button" data-clear="${metric.key}">Clear rating</button>`:''}</fieldset>`).join('')}
     <label class="field"><span>Sleep last night</span><small>Hours slept</small><input type="number" name="sleep" required min="0" max="24" step="any" inputmode="decimal" value="${entry.sleep ?? ''}"></label>
     <label class="field"><span>Notes (optional)</span><small>Anything that stood out, such as a ketamine session, a medication change, or a major stressor.</small>
@@ -209,15 +217,15 @@ function questionnaires() {
       const last = sortDays(state[group])[0];
       const result = last && state[group][last];
       return `<section class="card"><div class="card-head"><div><h2>${form.name} · ${form.type}</h2><p>${form.prompts.length} questions · ${questionnaireStatus(group)}</p></div></div>
-      ${result?`<div class="metrics"><div><strong>${total(result.answers)} / ${form.prompts.length*3}</strong>${displayDate(last)}</div></div>`:''}
-      <div class="actions"><a class="button" href="#questionnaires/${group}">${last===dateKey()?'Review today’s answers':'Open '+form.name} ${icon('arrow')}</a></div></section>`;
-    }).join('')}<p class="muted">Use scores to track changes and discuss them with your care team.</p></div>`;
+      ${result?`<div class="metrics"><div><strong>${total(result.answers)} / ${form.prompts.length*3}</strong>${severity(group,total(result.answers))} · ${displayDate(last)}</div></div>`:''}
+      <div class="actions"><a class="button" href="#questionnaires/${group}">${last===dateKey()?'Review today’s answers':'Open '+form.name} ${icon('arrow')}</a>${result?`<a class="button secondary" href="#results/${group}/${last}">Latest results</a>`:''}</div></section>`;
+    }).join('')}<p class="muted">These screening scores track symptoms, not diagnoses. Discuss changes with your care team.</p></div>`;
 }
 function assessment(group,day) {
   const form = forms[group];
   const entry = state[group][day];
   return intro(form.name+' · '+form.type,'Over the last 2 weeks, how often have you been bothered by the following problems?') + `
-    <form class="card form-card" data-group="${group}">${fieldDate(day)}
+    <form class="card form-card" data-group="${group}">${fieldDate(day)}<p id="assessment-progress" class="hint" role="status"></p><progress id="assessment-bar" max="${form.prompts.length}" value="0" aria-label="Questions answered"></progress>
     ${form.prompts.map((question,index) => `<fieldset><legend>${index+1}. ${question}</legend>
     ${options('q'+index,frequency,entry?.answers[index],true,'frequency')}</fieldset>`).join('')}
     ${group==='phq'?' <div class="notice support" id="support" role="status"></div>':''}
@@ -225,34 +233,22 @@ function assessment(group,day) {
     <select name="difficulty"><option value="">Select an answer (optional)</option>${difficulty.map((label,i)=>`<option value="${i}" ${entry?.difficulty===i?'selected':''}>${label}</option>`).join('')}</select></label>
     <div class="actions"><button class="button" type="submit">${entry?'Update answers':'Save answers'}</button><a class="text-button" href="#questionnaires">All questionnaires</a></div></form>`;
 }
+function questionnaireResult(group,day){
+  if(!group||!state[group][day])return questionnaires();
+  const form=forms[group],entry=state[group][day],score=total(entry.answers),prior=sortDays(state[group]).find(d=>d<day),previous=prior?total(state[group][prior].answers):null;
+  const bands=group==='phq'?[[0,4,'Minimal'],[5,9,'Mild'],[10,14,'Moderate'],[15,19,'Moderately severe'],[20,27,'Severe']]:[[0,4,'Minimal'],[5,9,'Mild'],[10,14,'Moderate'],[15,21,'Severe']];
+  return intro(form.name+' results',displayDate(day))+`<section class="card form-card"><div class="result-score"><strong>${score} / ${form.prompts.length*3}</strong><span>${severity(group,score)} symptoms</span></div><div class="severity-bands">${bands.map(([lo,hi,label])=>`<div class="${score>=lo&&score<=hi?'current':''}">${lo}–${hi}<br>${label}${score>=lo&&score<=hi?' · Your score':''}</div>`).join('')}</div><div class="metrics"><div><strong>${previous===null?'—':previous}</strong>Previous score${prior?' · '+displayDate(prior):''}</div><div><strong>${previous===null?'—':(score-previous>0?'+':'')+(score-previous)}</strong>Point change</div></div><p class="hint">These scores describe reported symptoms and are not diagnoses. Discuss changes with your care team.</p>${group==='phq'&&entry.answers[8]>0?'<p class="notice support">If you’ve been having thoughts of death or self-harm, consider reaching out to a trusted person or your care team. If you might act on these thoughts now, contact emergency services or go to the nearest emergency department.</p>':''}<p>Current reminder: ${questionnaireStatus(group)}</p><div class="actions"><a class="button" href="#questionnaires">All questionnaires</a><a class="button secondary" href="#questionnaires/${group}/${day}">Review answers</a></div></section>`;
+}
+function eventsPage(){const id=location.hash.split('/')[1],e=Object.hasOwn(state.events,id||'')?state.events[id]:null;return intro('Significant events','Add context to your trends. Events do not establish what caused changes.')+`<div class="stack"><section class="card form-card"><h2>${e?'Edit event':'Add event'}</h2><form id="event-form" data-id="${e?escapeHtml(id):''}"><label class="field">Date<input type="date" name="day" min="1900-01-01" max="${dateKey()}" value="${e?.day||dateKey()}" required></label><label class="field">Category<select name="category">${eventCategories.map(c=>`<option ${c===e?.category?'selected':''}>${c}</option>`).join('')}</select></label><label class="field">Title<input name="title" type="text" maxlength="120" value="${escapeHtml(e?.title||'')}" required></label><label class="field">Notes (optional)<textarea name="notes" maxlength="3000">${escapeHtml(e?.notes||'')}</textarea></label><div class="actions"><button class="button">${e?'Update event':'Save event'}</button>${e?'<a class="button secondary" href="#events">Cancel</a>':''}</div></form></section><section class="card"><h2>Saved events</h2>${eventList(Object.entries(state.events),true)||'<p>No events yet.</p>'}</section></div>`;}
+function eventList(rows,editable=false){return rows.sort((a,b)=>b[1].day.localeCompare(a[1].day)).map(([id,e])=>`<article class="history-item"><h3>${escapeHtml(e.title)}</h3><p class="hint">${displayDate(e.day)} · ${escapeHtml(e.category)}</p>${editable&&e.notes?`<p class="entry-notes">${escapeHtml(e.notes)}</p>`:''}${editable?`<div class="actions"><a class="text-button" href="#events/${escapeHtml(id)}">Edit</a><button class="text-button danger" data-delete="events/${escapeHtml(id)}">Delete</button></div>`:''}</article>`).join('');}
+async function saveEvent(form){const d=new FormData(form),day=d.get('day'),category=d.get('category'),title=d.get('title').trim(),notes=d.get('notes').trim();if(!validDay(day)||!eventCategories.includes(category)||!title||title.length>120||notes.length>3000){announce('Enter a valid date, category and title.');return;}const id=form.dataset.id||crypto.randomUUID();if(await persist('events',id,{day,category,title,notes})){form.dataset.edited='false';window.history.replaceState(null,'','#events');render(true);announce('Event saved.');}}
 function trends() {
-  const metric = metrics.find(item => item.key===selectedMetric);
-  const points = dailyPoints(metric,period);
-  const latest = points.at(-1);
-  const series = {...metric,points};
-  const days = Math.max(period,30);
-  const end = dateKey();
-  const assessments = Object.entries(forms).map(([group,form]) => {
-    const points = Array.from({length:days}, (_,index) => {
-      const day = dateAdd(end,index-days+1);
-      const entry = state[group][day];
-      return {day,value:entry?total(entry.answers):null};
-    });
-    const last = sortDays(state[group])[0];
-    return `<section class="card"><h2>${form.name} · ${form.type}</h2>
-    <p>${last?`Latest score ${total(state[group][last].answers)} / ${form.prompts.length*3} · ${displayDate(last)}`:'No completed questionnaires yet.'}</p>
-    ${chart([{label:form.name,color:form.color,points}],days,form.prompts.length*3)}</section>`;
+  const metric=metrics.find(item=>item.key===selectedMetric),series=trendSeries(metric,period),end=dateKey(),start=dateAdd(end,1-period);
+  const assessments=Object.entries(forms).map(([group,form])=>{
+    const points=Array.from({length:period},(_,index)=>{const day=dateAdd(end,index-period+1),entry=state[group][day];return {day,value:entry?total(entry.answers):null};});
+    const last=sortDays(state[group])[0];return `<section class="card"><h2>${form.name} · ${form.type}</h2><p>${last?`Latest score ${total(state[group][last].answers)} / ${form.prompts.length*3} · ${severity(group,total(state[group][last].answers))} · ${displayDate(last)}`:'No completed questionnaires yet.'}</p>${chart([{label:form.name,color:form.color,points}],period,form.prompts.length*3,'',false,true)}</section>`;
   });
-  return intro('Trends','Daily averages use the entries available in each seven-day window. Missing days are left out.') + `
-    <div class="stack"><label class="field"><span>Date range</span><select id="period">
-    ${[14,30,60,90].map(n=>`<option value="${n}" ${n===period?'selected':''}>Past ${n} days</option>`).join('')}</select></label>
-    ${symptomCard(period)}
-    <section class="card"><div class="card-head"><div><h2>Sleep and overwhelm</h2><p>7-day rolling averages</p></div>
-    <label><span class="hint">Metric </span><select id="metric" aria-label="Metric"><option value="sleep">Sleep</option><option value="overwhelm" ${selectedMetric==='overwhelm'?'selected':''}>Overwhelm</option></select></label></div>
-    ${legend([series])}${chart([series],period,metric.max || 10,metric.unit,true)}
-    <div class="metrics"><div><strong>${latest.value===null?'—':latest.value.toFixed(1)+(metric.unit||'')}</strong>${metric.label} · ${latest.count} of 7 days logged</div></div></section>
-    <div class="grid questionnaire-charts">${assessments.join('')}</div>
-    <p class="muted">Questionnaire charts show recorded scores over at least 30 days.</p></div>`;
+  return intro('Trends','Explore recorded ratings and questionnaire scores. Missing ratings are not zero.')+`<div class="stack"><section class="card trend-controls"><label class="field">Date range<select id="period">${[14,30,60,90].map(n=>`<option value="${n}" ${n===period?'selected':''}>Past ${n} days</option>`).join('')}</select></label><label class="field">Daily chart view<select id="trend-mode">${[['daily','Daily ratings'],['average','7-day average'],['both','Both']].map(([v,l])=>`<option value="${v}" ${trendMode===v?'selected':''}>${l}</option>`).join('')}</select></label><label class="privacy-check"><input id="show-events" type="checkbox" ${showEvents?'checked':''}> Show significant events</label><p class="hint">Rolling averages use available ratings in each 7-calendar-day window and appear only on days with a recorded rating. Point details show observation counts. Summary values below each chart show the latest recorded day in the selected range; in Both view they show the rolling average.</p></section>${symptomCard(period)}<section class="card"><div class="card-head"><div><h2>Sleep and overwhelm</h2><p>${trendMode==='daily'?'Daily ratings':trendMode==='both'?'Daily (dashed) and average (solid)':'7-day rolling averages'}</p></div><label><span class="hint">Metric </span><select id="metric" aria-label="Metric"><option value="sleep">Sleep</option><option value="overwhelm" ${selectedMetric==='overwhelm'?'selected':''}>Overwhelm</option></select></label></div>${legend(series)}${chart(series,period,metric.max||10,metric.unit,true,true)}<div class="metrics">${trendSummary(metric,period)}</div></section><div class="grid questionnaire-charts">${assessments.join('')}</div>${showEvents?`<section class="card"><h2>Significant events in this range</h2><p class="hint">Green dotted lines mark event dates. They provide context, not evidence of causation.</p>${eventList(Object.entries(state.events).filter(([,e])=>e.day>=start&&e.day<=end))||'<p>No events in this range.</p>'}<a class="button secondary" href="#events">Manage events</a></section>`:''}</div>`;
 }
 function historyRow(group,day) {
   const entry = state[group][day];
@@ -260,7 +256,7 @@ function historyRow(group,day) {
   const route = isDaily?`checkin/${day}`:`questionnaires/${group}/${day}`;
   return `<article class="history-item"><div class="row"><h3>${displayDate(day)}${isDaily?'':' · '+forms[group].name}</h3>
   <div class="actions"><a class="text-button" href="#${route}">Edit</a><button class="text-button danger" type="button" data-delete="${group}/${day}">Delete</button></div></div>
-  ${isDaily ? metrics.filter(metric=>Number.isFinite(entry[metric.key])).map(metric=>`<span class="badge">${metric.label} ${entry[metric.key]}${metric.unit||'/10'}</span>`).join('') : `<span class="badge">Score ${total(entry.answers)} / ${forms[group].prompts.length*3}</span>`}
+  ${isDaily ? metrics.filter(metric=>Number.isFinite(entry[metric.key])).map(metric=>`<span class="badge">${metric.label} ${entry[metric.key]}${metric.unit||'/10'}</span>`).join('') : `<span class="badge">Score ${total(entry.answers)} / ${forms[group].prompts.length*3} · ${severity(group,total(entry.answers))}</span>`}
   ${entry.notes?`<p class="entry-notes">${escapeHtml(entry.notes)}</p>`:''}
   ${entry.motivation?`<p class="entry-notes"><strong>Motivation</strong> · ${escapeHtml(entry.motivation)}</p>`:''}</article>`;
 }
@@ -280,7 +276,7 @@ function csvCell(value) {
   return '"'+text.replaceAll('"','""')+'"';
 }
 function download(kind) {
-  const rows = kind==='daily'
+  const rows = kind==='events' ? [['ID','Date','Category','Title','Notes'],...Object.entries(state.events).sort((a,b)=>b[1].day.localeCompare(a[1].day)).map(([id,e])=>[id,e.day,e.category,e.title,e.notes])] : kind==='daily'
     ? [['Date',...metrics.map(metric=>metric.label),'Notes','Motivation'],...sortDays(state.daily).map(day=>{
         const entry = state.daily[day];
         return [day,...metrics.map(metric=>entry[metric.key]),entry.notes,entry.motivation];
@@ -327,7 +323,7 @@ function reportAverages(days) {
 const reflectionDay = r => dateKey(new Date(r.createdAt));
 const answerLabel = (tool,k) => k==='before'?'Intensity before (0–10)':k==='after'?'Intensity after (0–10)':tools[tool]?.steps.flatMap(s=>s.fields).find(f=>f[0]===k)?.[1]||k;
 function reportNotes(days) {
-  return [...Object.entries(state.reflections).filter(([,r])=>reflectionDay(r)>=reportRange.start&&reflectionDay(r)<=reportRange.end).map(([id,r])=>({id:'reflection/'+id,day:reflectionDay(r),label:tools[r.tool]?.title||'Reflection',text:Object.entries(r.answers).filter(([,v])=>v!==''&&v!=null).map(([k,v])=>`${answerLabel(r.tool,k)}: ${v}`).join('\n')})).filter(note=>note.text),...days.flatMap(day => ['notes','motivation'].flatMap(field => {
+  return [...Object.entries(state.events).filter(([,e])=>e.day>=reportRange.start&&e.day<=reportRange.end).map(([id,e])=>({id:'event/'+id,day:e.day,label:'Significant event',text:e.category+' · '+e.title+(e.notes?'\n'+e.notes:'')})),...Object.entries(state.reflections).filter(([,r])=>reflectionDay(r)>=reportRange.start&&reflectionDay(r)<=reportRange.end).map(([id,r])=>({id:'reflection/'+id,day:reflectionDay(r),label:tools[r.tool]?.title||'Reflection',text:Object.entries(r.answers).filter(([,v])=>v!==''&&v!=null).map(([k,v])=>`${answerLabel(r.tool,k)}: ${v}`).join('\n')})).filter(note=>note.text),...days.flatMap(day => ['notes','motivation'].flatMap(field => {
     const text = state.daily[day][field];
     return text ? [{id:`${day}/${field}`, day, label:field==='notes'?'Daily note':'Motivation', text}] : [];
   }))];
@@ -379,9 +375,9 @@ function summary() {
         <p class="notice support" id="summary-error" role="status"></p>
       </form>
       <details class="report-notes" ${notes.some(note=>selectedReportNotes.has(note.id))?'open':''}>
-        <summary>Choose notes, motivation examples and reflections</summary>
+        <summary>Choose notes, motivation examples, reflections and events</summary>
         ${notes.length ? `<div class="note-selection">${notes.map(note=>`<label><input type="checkbox" value="${escapeHtml(note.id)}" data-report-note ${selectedReportNotes.has(note.id)?'checked':''}>
-          <span><strong>${displayDate(note.day)} · ${note.label}</strong><span class="entry-notes">${escapeHtml(note.text)}</span></span></label>`).join('')}</div>` : '<p class="hint">No notes or reflections in this date range.</p>'}
+          <span><strong>${displayDate(note.day)} · ${note.label}</strong><span class="entry-notes">${escapeHtml(note.text)}</span></span></label>`).join('')}</div>` : '<p class="hint">No notes, reflections or events in this date range.</p>'}
       </details>
       <div class="actions"><button class="button" id="print-report" type="button">Print / Save as PDF</button></div>
     </section>
@@ -432,15 +428,15 @@ function backupPage() {
     <p class="hint">Reminders appear on Home only, not as phone notifications.</p><button type="submit" class="button">Save preferences</button></form></section>
     <section class="card"><h2>Change passphrase</h2><p>Re-encrypt your current vault with a new passphrase. Older backups still require their original passphrase. Make a backup first.</p>
     <form id="change-pass-form">${passField('current','Current passphrase')}${passField('newpass','New passphrase (12 characters minimum)',true)}${passField('confirmnew','Confirm new passphrase',true)}<button type="submit" class="button">Change passphrase</button><p id="change-pass-error" class="notice support" role="alert"></p></form></section>
-    <section class="card"><h2>Download encrypted backup</h2><p>Includes all six record groups, drafts and privacy preferences. Keep the file outside your GitHub repository and remember the passphrase used when it was created.</p><p><strong>Last backup export:</strong> ${escapeHtml(backupDateLabel())}</p><p class="hint">This records when a download was initiated, not whether the file was saved successfully. Verify the downloaded file below.</p>
+    <section class="card"><h2>Download encrypted backup</h2><p>Includes your entries, significant events, drafts and privacy preferences. Keep the file outside your GitHub repository and remember the passphrase used when it was created.</p><p><strong>Last backup export:</strong> ${escapeHtml(backupDateLabel())}</p><p class="hint">This records when a download was initiated, not whether the file was saved successfully. Verify the downloaded file below.</p>
     <button type="button" class="button" id="download-backup" ${storageError?'disabled':''}>Download backup</button></section>
     <section class="card"><h2>Verify or restore backup</h2><p>Choose a backup to check its integrity and preview its records. Verification does not change your vault. Restoring adds missing records only; matching entries and current privacy settings are kept.</p>
     <label class="field"><span>Select a Stillpoint JSON backup</span><input type="file" id="backup-file" accept=".json,application/json"></label>
     ${pendingEncrypted?`<form id="backup-unlock-form">${passField('backupPass','Original backup passphrase')}<div class="actions"><button type="submit" class="button">Verify backup</button><button type="button" class="button secondary" id="cancel-restore">Cancel</button></div></form>`:''}
     <p class="notice support" id="backup-error" role="status">${escapeHtml(backupMessage)}</p>
-    ${counts?`<div class="notice" id="restore-preview" tabindex="-1"><strong>Backup verified</strong><p>${counts.added} missing entries · ${counts.kept} matching entries will be kept.</p><div class="metrics">${groups.map(g=>`<div><strong>${Object.keys(pendingBackup[g]).length}</strong>${({daily:'Daily check-ins',phq:'PHQ-9',gad:'GAD-7',reflections:'Reflections',drafts:'Drafts',behaviour:'Behaviour logs'})[g]}</div>`).join('')}</div>
+    ${counts?`<div class="notice" id="restore-preview" tabindex="-1"><strong>Backup verified</strong><p>${counts.added} missing entries · ${counts.kept} matching entries will be kept.</p><div class="metrics">${groups.map(g=>`<div><strong>${Object.keys(pendingBackup[g]).length}</strong>${({daily:'Daily check-ins',phq:'PHQ-9',gad:'GAD-7',reflections:'Reflections',drafts:'Drafts',behaviour:'Behaviour logs',events:'Significant events'})[g]}</div>`).join('')}</div>
     <div class="actions"><button type="button" class="button" id="restore-backup" ${!counts.added||storageError?'disabled':''}>Restore missing entries</button><button type="button" class="button secondary" id="cancel-restore">Done / cancel</button></div></div>`:''}
-    </section><section class="card"><h2>Export data</h2><p>CSV files are not encrypted. Only export information you want to share or analyze.</p><div class="actions"><button class="button secondary" data-export="daily">Daily check-ins CSV</button><button class="button secondary" data-export="scores">Questionnaire scores CSV</button><button class="button secondary" data-tool-action="export">Reflections and behaviour CSV</button></div></section><section class="card"><h2>About Stillpoint</h2><p>Version 2.3 · Therapeutic experience</p><p>Stillpoint stores your encrypted data on this device. It is a self-help companion, not a replacement for professional care. Clearing site data removes your vault. Keep encrypted backups outside your GitHub repository.</p><p class="hint">To install on your device, open your browser menu and choose Install app or Add to Home screen if available.</p></section></div>`;
+    </section><section class="card"><h2>Export data</h2><p>CSV files are not encrypted. Only export information you want to share or analyze.</p><div class="actions"><button class="button secondary" data-export="daily">Daily check-ins CSV</button><button class="button secondary" data-export="scores">Questionnaire scores CSV</button><button class="button secondary" data-export="events">Events CSV</button><button class="button secondary" data-tool-action="export">Reflections and behaviour CSV</button></div></section><section class="card"><h2>About Stillpoint</h2><p>Version 2.4 · Monitoring and insights</p><p>Stillpoint stores your encrypted data on this device. It is a self-help companion, not a replacement for professional care. Clearing site data removes your vault. Keep encrypted backups outside your GitHub repository.</p><p class="hint">To install on your device, open your browser menu and choose Install app or Add to Home screen if available.</p></section></div>`;
 }
 async function makeBackup() {
   if(!unlocked||busy||storageError)return announce('Please wait or unlock your vault before exporting.');
@@ -520,6 +516,8 @@ function verifiedBackup(backup) {
       }
     }
   }
+  entries.events={};
+  if(backup.entries.events!==undefined){assert(object(backup.entries.events));for(const [id,e] of Object.entries(backup.entries.events)){assert(validId(id)&&object(e)&&validDate(e.day)&&eventCategories.includes(e.category)&&typeof e.title==='string'&&e.title.trim().length>0&&e.title.length<=120&&typeof e.notes==='string'&&e.notes.length<=3000);entries.events[id]={day:e.day,category:e.category,title:e.title,notes:e.notes};}}
   entries.privacy=defaultPrivacy();
   const pref=backup.entries.privacy;
   if(object(pref)){if([0,1,5,10,15,30].includes(pref.idleMinutes))entries.privacy.idleMinutes=pref.idleMinutes;if(typeof pref.backgroundLock==='boolean')entries.privacy.backgroundLock=pref.backgroundLock;if([0,7,14,30,60,90].includes(pref.backupDays))entries.privacy.backupDays=pref.backupDays;if(typeof pref.lastBackup==='string'&&Number.isFinite(Date.parse(pref.lastBackup)))entries.privacy.lastBackup=pref.lastBackup;}
@@ -555,12 +553,12 @@ async function restoreBackup() {
 function route() {
   const [section,detail,assessmentDate] = location.hash.slice(1).split('/');
   const page = section==='settings'?'backup':Object.hasOwn(titles,section) ? section : 'overview';
-  const group = Object.hasOwn(forms,detail) && page==='questionnaires' ? detail : null;
+  const group = Object.hasOwn(forms,detail) && ['questionnaires','results'].includes(page) ? detail : null;
   const value = group ? assessmentDate : detail;
   return {page,group,day:validDay(value)?value:dateKey()};
 }
 function sectionNav(section,page) {
-  if(section==='monitor'&&page!=='monitor')return `<div class="section-nav" aria-label="Monitor pages"><a href="#monitor" class="text-button">← Monitor</a><a href="#checkin" ${page==='checkin'?'aria-current="page"':''}>Daily check-in</a><a href="#questionnaires" ${page==='questionnaires'?'aria-current="page"':''}>Questionnaires</a></div>`;
+  if(section==='monitor'&&page!=='monitor')return `<div class="section-nav" aria-label="Monitor pages"><a href="#monitor" class="text-button">← Monitor</a><a href="#checkin" ${page==='checkin'?'aria-current="page"':''}>Daily check-in</a><a href="#questionnaires" ${['questionnaires','results'].includes(page)?'aria-current="page"':''}>Questionnaires</a><a href="#events" ${page==='events'?'aria-current="page"':''}>Events</a></div>`;
   if(section==='reflect'&&page!=='reflect')return `<div class="section-nav" aria-label="Reflect pages"><a href="#reflect" class="text-button">← Reflect</a>${[['trends','Trends'],['history','History'],['respond/history','Reflections'],['summary','Summary']].map(([href,label])=>`<a href="#${href}" ${location.hash==='#'+href?'aria-current="page"':''}>${label}</a>`).join('')}</div>`;
   return '';
 }
@@ -569,15 +567,16 @@ function render(navigate = false, focusId = '') {
   const {page,group,day} = route();
   document.querySelector('#today').innerHTML = icon('calendar')+displayDate(dateKey(),{weekday:'long',month:'long',day:'numeric'});
   document.querySelector('#crumb').textContent = titles[page];
-  const section = page==='checkin'||page==='questionnaires'||page==='monitor'?'monitor':page==='reflect'||page==='trends'||page==='history'||page==='summary'||(page==='respond'&&location.hash==='#respond/history')?'reflect':page==='backup'?'settings':page;
+  const section = ['checkin','questionnaires','monitor','results','events'].includes(page)?'monitor':page==='reflect'||page==='trends'||page==='history'||page==='summary'||(page==='respond'&&location.hash==='#respond/history')?'reflect':page==='backup'?'settings':page;
   for (const link of document.querySelectorAll('#primary-nav a')) {
     if (link.hash==='#'+section) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
   }
-  const pages = {overview,monitor,reflect,checkin:()=>daily(day),questionnaires:()=>group?assessment(group,day):questionnaires(),trends,history:historyPage,summary,backup:backupPage,respond};
+  const pages = {overview,monitor,reflect,checkin:()=>daily(day),questionnaires:()=>group?assessment(group,day):questionnaires(),trends,history:historyPage,summary,backup:backupPage,respond,events:eventsPage,results:()=>questionnaireResult(group,day)};
   screen.innerHTML = (storageError?'<p class="notice support" role="alert">Saved entries could not be read. Check that this browser allows site storage, then reload.</p>':'') + sectionNav(section,page) + pages[page]();
   document.body.classList.toggle('exercise-focus',page==='respond'&&!!exercise&&exercise.focus);
   updateExerciseWidgets();
+  const behaviourForm=document.getElementById('behaviour-form');if(behaviourForm)loadBehaviour(behaviourForm,behaviourForm.elements.day.value);
   updateAssessment();
   if (navigate) {
     window.scrollTo(0,0);
@@ -590,6 +589,7 @@ function render(navigate = false, focusId = '') {
 function updateAssessment() {
   const form = screen.querySelector('form[data-group="phq"],form[data-group="gad"]');
   if (!form) return;
+  const count=Array.from(form.querySelectorAll('input[type=radio]:checked')).length;const max=forms[form.dataset.group].prompts.length;form.querySelector('#assessment-progress').textContent=`${count} of ${max} questions answered`;form.querySelector('#assessment-bar').value=count;
   const support = form.querySelector('#support');
   if (support) {
     const show = Number(new FormData(form).get('q8'))>0;
@@ -606,7 +606,9 @@ screen.addEventListener('change', event => {
     if (input.checked) selectedReportNotes.add(input.value);
     else selectedReportNotes.delete(input.value);
     document.querySelector('#summary-preview').innerHTML = reportContent();
-  } else if (input.name==='date' && input.checkValidity()) {
+  } else if(input.id==='trend-mode'||input.id==='show-events'){if(input.id==='trend-mode')trendMode=input.value;else showEvents=input.checked;render(false,input.id);
+  } else if(input.form?.id==='behaviour-form'&&input.name==='day'&&input.checkValidity()){const form=input.form,prior=form.dataset.loadedDay;if(form.dataset.edited==='true'&&prior!==input.value&&!confirm('Switch dates and discard unsaved log changes?')){input.value=prior;return;}loadBehaviour(form,input.value);
+  } else if (input.name==='date'  && input.checkValidity()) {
     const {group,day} = route();
     if (input.value === day) return;
     const edited = input.form.dataset.edited === 'true';
@@ -626,7 +628,8 @@ screen.addEventListener('change', event => {
 });
 screen.addEventListener('input', event => {
   if(event.target.form?.id==='tool-form'){captureExercise(event.target.form);return;}
-  if(event.target.form?.id==='behaviour-form')event.target.form.dataset.edited='true';
+  if(event.target.form?.id==='behaviour-form'&&event.target.name!=='day')event.target.form.dataset.edited='true';
+  if(event.target.form?.id==='event-form')event.target.form.dataset.edited='true';
   if(event.target.form?.id==='privacy-form')event.target.form.dataset.edited='true';
   if (event.target.form?.dataset.group && event.target.name!=='date') event.target.form.dataset.edited = 'true';
 });
@@ -646,6 +649,7 @@ screen.addEventListener('click', async event => {
     return;
   }
   const {clear,export:exportType,delete:remove} = button.dataset;
+  if(remove?.startsWith('events/')&&screen.querySelector('form[data-edited="true"]')&&!confirm('Discard unsaved event changes?'))return;
   if (clear) {
     const input = button.form.querySelector(`input[name="${clear}"]:checked`);
     if (input) {
@@ -657,6 +661,7 @@ screen.addEventListener('click', async event => {
   if (remove && confirm('Delete this saved entry?')) {
     const [group,day] = remove.split('/');
     if (!await persist(group,day,null)) return;
+    if(group==='events')window.history.replaceState(null,'','#events');
     render();
     screen.querySelector('h1')?.focus();
     announce('Entry deleted.');
@@ -671,6 +676,7 @@ screen.addEventListener('submit', async event => {
   if(form.id==='backup-unlock-form')return verifyEncryptedBackup(form);
   if(form.id==='tool-form')return toolSubmit(form,event.submitter);
   if(form.id==='behaviour-form')return saveBehaviour(form);
+  if(form.id==='event-form')return saveEvent(form);
   if (form.id==='summary-range') return applyReportDates(form);
   const group = form.dataset.group;
   const data = new FormData(form);
@@ -692,7 +698,7 @@ screen.addEventListener('submit', async event => {
   if (!await persist(group,day,group==='daily'?dailyEntry():assessmentEntry())) return;
   form.dataset.edited = 'false';
   const message = group==='daily'?'Check-in saved.':`${forms[group].name} saved. Score ${total(state[group][day].answers)} / ${forms[group].prompts.length*3}.`;
-  location.hash = group==='daily'?'overview':'questionnaires';
+  location.hash = group==='daily'?'overview':`results/${group}/${day}`;
   announce(message);
 });
 window.addEventListener('hashchange', async () => {
@@ -797,7 +803,7 @@ function dbtMarkup(a){const g=emotionGuidance[a.emotion];let msg=a.effective==='
 function fieldMarkup(id,k,q,v){if(['beliefBefore','beliefAfter'].includes(k))return rating(k,q,v);if(k==='emotion')return choice(k,q,v,Object.keys(emotionGuidance));if(['fit','effective'].includes(k))return choice(k,q,v,['Yes','No','Unsure']);return `<label class="field">${escapeHtml(q)}<textarea name="${k}" rows="3">${escapeHtml(v)}</textarea></label>`;}
 function exerciseTop(x,detail){return intro(tools[x.id].title,detail)+`<div class="exercise-toolbar"><span id="exercise-save-status" role="status" class="hint"></span><div class="actions"><button type="button" class="text-button" data-exercise-action="focus" aria-pressed="${x.focus}">${x.focus?'Show navigation':'Focus mode'}</button>${x.mode==='draft'?'<button type="button" class="text-button" data-exercise-action="retry">Save now</button>':''}</div></div>`;}
 function reviewMarkup(x){const t=tools[x.id],a=x.data.answers;return exerciseTop(x,'Review your reflection')+`<section class="card form-card exercise-card"><h2>Review your responses</h2><p>Review or change anything before finishing. Saving is always optional.</p>${t.steps.map((st,i)=>{const fields=[...(i===0||x.id==='cbt'&&i===1?((x.id==='cbt'&&i===0)?[]:[['before','Intensity before']]):[]),...st.fields,...(i===t.steps.length-1?[['after','Intensity after']]:[])];return `<div class="review-step"><div class="card-head"><h3>${i+1}. ${escapeHtml(st.name)}</h3><button class="text-button" type="button" data-exercise-action="edit" data-step="${i}" aria-label="Edit ${escapeHtml(st.name)}">Edit</button></div>${fields.map(([k,q])=>`<p class="entry-notes"><strong>${escapeHtml(q)}</strong><br>${String(a[k]??'').trim()?escapeHtml(a[k]):'<span class="hint">Not answered</span>'}</p>`).join('')}</div>`;}).join('')}<div class="actions"><button class="button" type="button" data-exercise-action="save">Save reflection</button><button class="button secondary" type="button" data-exercise-action="finish">Finish without saving</button><button class="button secondary" type="button" data-exercise-action="exit">${x.mode==='draft'?'Save draft & exit':'Exit session'}</button></div></section>`;}
-function exerciseMarkup(x){if(x.data.review)return reviewMarkup(x);const t=tools[x.id],d=x.data,i=d.step,st=t.steps[i],a=d.answers;return exerciseTop(x,`Step ${i+1} of ${t.steps.length} · ${st.name}`)+`<section class="card form-card exercise-card"><progress aria-label="Exercise progress" max="${t.steps.length}" value="${i+1}"></progress><h2 tabindex="-1">${escapeHtml(st.name)}</h2><p>${escapeHtml(st.desc||'')}</p>${st.example?`<div class="exercise-example"><strong>Example</strong><p>${escapeHtml(st.example)}</p></div>`:''}<form id="tool-form">${(x.id==='cbt'?i===1:i===0)?rating('before',x.id==='urge'?'Urge intensity before':x.id==='dbt'?'Emotion intensity before':'Emotional intensity before',a.before):''}${st.fields.map(([k,q])=>fieldMarkup(x.id,k,q,a[k])).join('')}${x.id==='urge'&&i===2?needsMarkup()+timerMarkup(d.timer):''}${x.id==='dbt'&&i===4?dbtMarkup(a):''}${i===t.steps.length-1?rating('after','Intensity now',a.after):''}<p class="hint">All responses are optional. Continue without answering if you prefer.</p><div class="actions exercise-actions">${i?'<button class="button secondary" value="back">Back</button>':''}<button class="button" value="${i===t.steps.length-1||x.returnReview?'review':'next'}">${i===t.steps.length-1||x.returnReview?'Review reflection':'Continue'}</button><button class="text-button" value="${i===t.steps.length-1||x.returnReview?'review':'next'}">Skip to ${i===t.steps.length-1||x.returnReview?'review':'next step'}</button><button type="button" class="button secondary" data-exercise-action="exit">${x.mode==='draft'?'Save draft & exit':'Exit session'}</button></div></form></section>`;}
+function exerciseMarkup(x){if(x.data.review)return reviewMarkup(x);const t=tools[x.id],d=x.data,i=d.step,st=t.steps[i],a=d.answers;return exerciseTop(x,`Step ${i+1} of ${t.steps.length} · ${st.name}`)+`<section class="card form-card exercise-card"><progress aria-label="Exercise progress" max="${t.steps.length}" value="${i+1}"></progress><h2 tabindex="-1">${escapeHtml(st.name)}</h2><p>${escapeHtml(st.desc||'')}</p>${st.example?`<div class="exercise-example"><strong>Example</strong><p>${escapeHtml(st.example)}</p></div>`:''}<form id="tool-form">${(x.id==='cbt'?i===1:i===0)?rating('before',x.id==='urge'?'Urge intensity before':x.id==='dbt'?'Emotion intensity before':'Emotional intensity before',a.before):''}${st.fields.map(([k,q])=>fieldMarkup(x.id,k,q,a[k])).join('')}${x.id==='urge'&&i===2?needsMarkup()+timerMarkup(d.timer):''}${x.id==='dbt'&&i===4?dbtMarkup(a):''}${i===t.steps.length-1?rating('after','Intensity now',a.after):''}<p class="hint">All responses are optional. Continue without answering if you prefer.</p><div class="actions exercise-actions">${i?'<button class="button secondary" value="back">Back</button>':''}<button class="button" value="${i===t.steps.length-1||x.returnReview?'review':'next'}">${i===t.steps.length-1||x.returnReview?'Review reflection':'Continue'}</button><button type="button" class="button secondary" data-exercise-action="exit">${x.mode==='draft'?'Save draft & exit':'Exit session'}</button></div></form></section>`;}
 function completionMarkup(){const c=completion;return intro('Exercise complete',tools[c.id].title)+`<section class="card form-card"><div class="tool-heading"><span class="tile-icon">${icon(toolPresentation[c.id].icon)}</span><h2>You made space to reflect.</h2></div><p>${c.saved?'Your reflection has been saved in your encrypted vault.':'This exercise was not saved. Other existing drafts and saved reflections remain unchanged.'}</p><p>There is no required outcome. Consider one small, manageable next action, or give yourself some time to rest.</p>${c.before!==''&&c.after!==''?`<div class="metrics"><div><strong>${escapeHtml(c.before)}/10</strong>Before</div><div><strong>${escapeHtml(c.after)}/10</strong>After</div></div><p class="hint">A change in intensity is not a measure of success or failure.</p>`:''}<div class="actions"><button class="button" data-exercise-action="done">Back to Respond</button>${c.saved?'<a class="button secondary" href="#respond/history">Reflection history</a>':''}</div></section>`;}
 function startButtons(id){const draft=state.drafts[id];return `<div class="actions"><button class="button" data-tool-action="start" data-id="${id}">${draft?'Resume draft':'Begin with encrypted draft'}</button><button class="button secondary" data-tool-action="session" data-id="${id}">Session only</button>${draft?`<button class="text-button danger" data-tool-action="discard-draft" data-id="${id}">Delete draft</button>`:''}</div>`;}
 function respond(){if(location.hash==='#respond/history')return intro('Reflection history','Review your saved exercises and optional behaviour logs.')+`<div class="stack">${reflectionHistory()}<div><a class="button secondary" href="#reflect">Back to Reflect</a></div></div>`;if(exercise)return exerciseMarkup(exercise);if(completion)return completionMarkup();const selected=location.hash.split('/')[1];if(Object.hasOwn(tools,selected)){const t=tools[selected];return `<div class="section-nav"><a class="text-button" href="#respond">← All tools</a></div>`+intro(t.title,t.desc)+`<section class="card form-card"><div class="tool-heading"><span class="tile-icon">${icon(toolPresentation[selected].icon)}</span><h2>${toolPresentation[selected].label}</h2></div><p>${t.steps.length} guided stages. All responses are optional.</p><p class="hint">Encrypted drafts save automatically. Session-only responses stay in memory. They are lost if you leave, reload or lock the app unless you explicitly save a reflection first. Any existing draft remains separate.</p>${startButtons(selected)}</section>`;}return intro('Respond','Choose a guided exercise. You can skip any question. Choose an encrypted draft to resume later, or session only to avoid automatic storage.')+`<div class="stack">${Object.entries(tools).map(([id,t])=>`<section class="card"><div class="tool-heading"><span class="tile-icon">${icon(toolPresentation[id].icon)}</span><h2>${t.title}</h2></div><p>${t.desc}</p>${startButtons(id)}</section>`).join('')}<section class="card"><h2>Optional daily behaviour log</h2><form id="behaviour-form"><label class="field">Date<input type="date" name="day" value="${dateKey()}" max="${dateKey()}" required></label><label class="field">Number of times acted on an urge<input type="number" name="count" min="0" step="1" required></label><label class="field">Type or notes (optional)<textarea name="notes"></textarea></label><button class="button">Save daily log</button></form></section><section class="card"><h2>Reflection history</h2><p>Review saved reflections, behaviour logs and intensity ratings.</p><a class="button secondary" href="#respond/history">View history ${icon('arrow')}</a></section></div>`;}
@@ -806,7 +812,8 @@ async function exerciseAction(b){const a=b.dataset.exerciseAction;if(a==='done')
 
 function reflectionHistory(){const rows=Object.entries(state.reflections).sort((a,b)=>String(b[1].createdAt).localeCompare(String(a[1].createdAt)));const pairs=rows.filter(([,r])=>r.tool==='urge'&&r.answers&&r.answers.before!==''&&r.answers.after!==''&&r.answers.before!=null&&r.answers.after!=null);const avg=k=>pairs.length?(pairs.reduce((n,[,r])=>n+Number(r.answers[k]),0)/pairs.length).toFixed(1):'—';return `<section class="card"><h2>Reflection history</h2><p>Urge intensity averages (paired ratings, ${pairs.length} exercises): ${avg('before')} before · ${avg('after')} after.</p><button class="button secondary" data-tool-action="export">Export reflections and behaviour CSV</button>${rows.length?'':'<p class="empty-state">No saved reflections yet.</p>'}${rows.map(([id,r])=>`<details class="reflection-entry"><summary>${escapeHtml(tools[r.tool]?.title||'Reflection')} · ${escapeHtml(displayDate(reflectionDay(r)))}</summary>${Object.entries(r.answers||{}).filter(([,v])=>v!==''&&v!=null).map(([k,v])=>`<p class="entry-notes"><strong>${escapeHtml(answerLabel(r.tool,k))}</strong><br>${escapeHtml(v)}</p>`).join('')}<button class="button secondary" data-tool-action="delete" data-id="${escapeHtml(id)}">Delete</button></details>`).join('')}<h3 class="section-heading">Behaviour logs</h3>${Object.keys(state.behaviour).length?'':'<p>No behaviour logs yet.</p>'}${Object.entries(state.behaviour).sort().reverse().map(([day,r])=>`<p class="entry-notes">${escapeHtml(displayDate(day))} · ${escapeHtml(r.count)} · ${escapeHtml(r.notes)} <button class="text-button" data-tool-action="delete-behaviour" data-id="${escapeHtml(day)}">Delete</button></p>`).join('')}</section>`;}
 async function toolAction(b){const id=b.dataset.id,a=b.dataset.toolAction;if(exerciseTransition||busy)return;if((a==='start'||a==='session')&&Object.hasOwn(tools,id)){if(screen.querySelector('form[data-edited="true"]')&&!confirm('Discard unsaved behaviour log changes?'))return;beginExercise(id,a==='session'?'session':'draft');}else if(a==='discard-draft'&&Object.hasOwn(tools,id)&&confirm('Delete this unfinished draft?')&&(!screen.querySelector('form[data-edited="true"]')||confirm('Discard unsaved behaviour log changes?'))){if(await persist('drafts',id,null))render();}else if(a==='delete'&&confirm('Delete this reflection?')){if(await persist('reflections',id,null))render();}else if(a==='delete-behaviour'&&confirm('Delete this log?')){if(await persist('behaviour',id,null))render();}else if(a==='export'&&confirm('CSV files are unencrypted. Continue?')){const rows=[['Date','Tool','Field','Value'],...Object.values(state.reflections).flatMap(r=>Object.entries(r.answers).map(([k,v])=>[r.createdAt,r.tool,k,v])),...Object.entries(state.behaviour).flatMap(([day,r])=>Object.entries(r).map(([k,v])=>[day,'behaviour',k,v]))];downloadFile(rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv','stillpoint-reflections.csv');}}
-async function saveBehaviour(form){const d=new FormData(form),day=d.get('day');if(!validDay(day)||!Number.isSafeInteger(Number(d.get('count')))||Number(d.get('count'))<0){announce('Choose a valid date and nonnegative whole number.');return;}if(state.behaviour[day]&&!confirm('Replace the existing log for this day?'))return;if(await persist('behaviour',day,{count:Number(d.get('count')),notes:d.get('notes')})){form.dataset.edited='false';render();announce('Behaviour log saved.');}}
+function loadBehaviour(form,day){const e=state.behaviour[day];form.elements.day.value=day;form.elements.count.value=e?.count??'';form.elements.notes.value=e?.notes??'';form.dataset.loadedDay=day;form.dataset.edited='false';form.querySelector('button[type=submit],button').textContent=e?'Update daily log':'Save daily log';}
+async function saveBehaviour(form){const d=new FormData(form),day=d.get('day');if(!validDay(day)||!Number.isSafeInteger(Number(d.get('count')))||Number(d.get('count'))<0){announce('Choose a valid date and nonnegative whole number.');return;}if(state.behaviour[day]&&!confirm('Replace the existing log for this day?'))return;if(await persist('behaviour',day,{count:Number(d.get('count')),notes:d.get('notes')})){form.dataset.edited='false';render();const updated=document.getElementById('behaviour-form');if(updated)loadBehaviour(updated,day);announce('Behaviour log saved.');}}
 
 gate();
 
