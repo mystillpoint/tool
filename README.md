@@ -1,4 +1,4 @@
-# Stillpoint 2.0.1
+# Stillpoint 2.1
 
 Stillpoint is a static, browser-local tracker for depression, anxiety, daily functioning, sleep, and overwhelm. It also includes guided 4 Steps + 1, CBT thought records and DBT emotion regulation exercises, optional behaviour logs, and reflection history. It includes daily notes, motivation examples, PHQ-9 and GAD-7 questionnaires, seven-day rolling averages, and downloadable CSV histories.
 
@@ -54,3 +54,14 @@ The PHQ-9 and GAD-7 were developed by Robert L. Spitzer, Janet B.W. Williams, Ku
 Before updating, download an encrypted backup. Replace the existing files at the same URL; do not clear browser storage. If the old layout appears, open the app online, close every Stillpoint window/tab, then reopen.
 
 Verification: JavaScript syntax and Node-based simulated-DOM checks passed for core encryption, exercise navigation, backup validation, and lock/unlock. Browser rendering, touch interactions, and service-worker/offline behavior require testing on a real device. The separate Addiction Urge Response migration feature is not part of this patch.
+
+## 2.1 — Privacy and data foundations
+
+- Open **History → Manage backup** for privacy preferences, passphrase changes, backup export, verification and merge-only restoration. The navigation redesign is reserved for v2.2.
+- Defaults: automatic lock after five minutes of inactivity, background locking off, and in-app backup reminders every 30 days. All are adjustable. Browser suspension may delay a lock until the app resumes. Automatic locking attempts to preserve current exercise edits as an encrypted draft; unsaved daily check-ins, questionnaires and behaviour logs may be discarded. Save forms before leaving the app.
+- Passphrase inputs are masked by default with an explicit Show/Hide button. Changing the passphrase verifies the current one, encrypts with a fresh salt and verifies the new ciphertext before replacing the existing vault. Old backups retain their original passphrase.
+- Backup exports are encrypted and verified before download. The displayed last export time means a download was initiated; the browser cannot confirm that you retained the file. Select the downloaded file and verify it to check recoverability. The verification preview shows record counts and does not write to the vault; restoration adds missing records only, keeping matching entries and current device preferences. Legacy plaintext Stillpoint backups remain supported; keep those private.
+- The encrypted envelope, storage key, and six record groups are unchanged. Optional privacy preferences are stored inside the encrypted vault. The separate Addiction Urge Response migration is intentionally excluded. No remote services or phone notifications have been added.
+- Service worker cache revision v5. Before updating, download and retain an encrypted backup with its original passphrase. Deploy to the same site address and browser profile; do not clear site data. Close all Stillpoint tabs and installed app windows after loading online to activate the new worker.
+
+Validation for v2.1: Node Web Crypto and simulated-DOM tests passed for loading an existing v2.0.1 vault with all six record groups, encrypted preferences, encrypted backup export and verification, incorrect backup passphrase handling, legacy merge-only restoration, passphrase rotation, old backup decryption after rotation, malformed envelope rejection, and inactivity/background lock followed by unlock. Chromium navigation was blocked in the test environment; on-device visual controls, actual file downloads, timer behavior during Android suspension, and PWA/offline operation still require device verification.

@@ -91,3 +91,5 @@ input[type=password]{width:100%;min-height:44px;padding:10px 12px;border:1px sol
 }
 @media(max-width:360px){.report-preview .metrics{grid-template-columns:1fr}.hero-art{display:none}.topbar{padding-inline:14px}}
 @media print{.report-preview .metrics{grid-template-columns:repeat(5,minmax(0,1fr))}}
+/* v2.1 privacy controls */
+.pass-row{display:flex;align-items:center;gap:8px;min-width:0}.pass-row input{flex:1;min-width:0;width:100%;min-height:44px;padding:10px 12px;border:1px solid #d6cde3;border-radius:8px;background:var(--paper);color:var(--ink);font:inherit}.pass-row .button{flex:none;min-height:44px;min-width:66px}.privacy-check{display:flex;align-items:center;gap:9px;min-height:44px}.privacy-check input{width:20px;height:20px;accent-color:var(--purple);flex:none}.backup-reminder{margin-bottom:22px}.backup-reminder p{margin-bottom:4px}@media(max-width:700px){.backup-reminder{margin-bottom:16px}}

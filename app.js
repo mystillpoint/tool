@@ -34,7 +34,7 @@ const forms = {
 };
 const frequency = ['Not at all','Several days','More than half the days','Nearly every day'];
 const difficulty = ['Not difficult at all','Somewhat difficult','Very difficult','Extremely difficult'];
-const titles = {overview:'Overview',checkin:'Daily check-in',questionnaires:'Questionnaires',trends:'Trends',history:'History',summary:'Appointment summary',backup:'Backup and restore',respond:'Respond'};
+const titles = {overview:'Overview',checkin:'Daily check-in',questionnaires:'Questionnaires',trends:'Trends',history:'History',summary:'Appointment summary',backup:'Privacy and backups',respond:'Respond'};
 const icon = name => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const dateKey = (date = new Date()) => [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
@@ -47,7 +47,10 @@ const dateAdd = (day, offset) => {
 const displayDate = (day, opts = {month:'short',day:'numeric',year:'numeric'}) => parseDay(day).toLocaleDateString(undefined,opts);
 const sortDays = rows => Object.keys(rows).sort().reverse();
 const total = answers => answers.reduce((sum,value) => sum+value,0);
-const state = {daily:{}, phq:{}, gad:{}, reflections:{}, drafts:{}, behaviour:{}};
+const groups = ['daily','phq','gad','reflections','drafts','behaviour'];
+const defaultPrivacy = () => ({idleMinutes:5,backgroundLock:false,backupDays:30,lastBackup:null});
+const state = {daily:{}, phq:{}, gad:{}, reflections:{}, drafts:{}, behaviour:{}, privacy:defaultPrivacy()};
+let idleTimer, lastActivity=0, hiddenAt=null, autoLocking=false, pendingEncrypted=null, backupMessage='';
 let storageError = false;
 let activeHash;
 let renderedDay;
@@ -61,11 +64,27 @@ const b64 = a => btoa(Array.from(new Uint8Array(a), c=>String.fromCharCode(c)).j
 async function derive(pass,salt) { const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveKey']); return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt']); }
 async function seal(value,k=secret,sa=salt) { const iv=crypto.getRandomValues(new Uint8Array(12)); const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},k,new TextEncoder().encode(JSON.stringify(value))); return {format:'stillpoint-encrypted',version:2,salt:b64(sa),iv:b64(iv),cipher:b64(cipher)}; }
 async function unseal(record,k) { if(record.format!=='stillpoint-encrypted'||record.version!==2) throw Error('Invalid vault'); return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(record.iv)},k,bytes(record.cipher)))); }
+function envelope(record) {
+  if(!record || record.format!=='stillpoint-encrypted' || record.version!==2) throw Error('Unsupported encrypted backup format.');
+  for(const field of ['salt','iv','cipher']) if(typeof record[field]!=='string'||!record[field].length||!/^[A-Za-z0-9+/]+={0,2}$/.test(record[field]))throw Error('Malformed encrypted file.');
+  try {if(bytes(record.salt).length!==16||bytes(record.iv).length!==12||bytes(record.cipher).length<16)throw Error();} catch {throw Error('Malformed encrypted file.');}
+  return record;
+}
+function passField(name,label,requiredMin=false) {return `<div class="field"><label for="pass-${name}">${label}</label><div class="pass-row"><input id="pass-${name}" name="${name}" type="password" required ${requiredMin?'minlength="12"':''} autocomplete="${requiredMin?'new-password':'current-password'}" spellcheck="false" autocapitalize="none"><button type="button" class="button secondary" data-show-pass="pass-${name}" aria-controls="pass-${name}" aria-pressed="false">Show</button></div></div>`;}
+function backupDue(){const p=state.privacy;return p.backupDays>0&&(!p.lastBackup||Date.now()-Date.parse(p.lastBackup)>=p.backupDays*86400000);}
+function backupDateLabel(){return state.privacy.lastBackup?new Date(state.privacy.lastBackup).toLocaleString():'No backup recorded on this device';}
 function load() {} // State is loaded only after unlocking.
 async function commit(next) { if(!unlocked||busy){announce('Please wait for the current save to finish.');return false;} busy=true; try { const record=await seal(next); if(!unlocked||localStorage.getItem(vaultKey)!==vaultSnapshot) throw Error('Vault changed'); const encoded=JSON.stringify(record);localStorage.setItem(vaultKey,encoded);vaultSnapshot=encoded; Object.assign(state,next); return true; } catch { announce('Encrypted save failed. Please retry.'); return false; } finally {busy=false;} }
 async function persist(group,day,entry) { const next=structuredClone(state); if(entry===null) delete next[group][day]; else next[group][day]=entry; return commit(next); }
-function gate() { unlocked=false; document.querySelector('.sidebar').hidden=true; document.querySelector('.topbar').hidden=true; screen.innerHTML=intro('Stillpoint','Your private mental health companion.')+`<section class="card"><h2>${localStorage.getItem(vaultKey)?'Unlock your vault':'Create your private vault'}</h2><p>Use a passphrase of at least 12 characters. It cannot be recovered. Existing Stillpoint entries will be encrypted on this device.</p><form id="vault-form"><label class="field">Passphrase<input name="pass" type="password" required minlength="12" autocomplete="off"></label>${localStorage.getItem(vaultKey)?'':'<label class="field">Confirm passphrase<input name="confirm" type="password" required minlength="12"></label>'}<button class="button">Continue</button><p id="vault-error" role="alert"></p></form></section>`; }
-async function unlock(form) { if(busy)return; busy=true; const button=form.querySelector('button');button.disabled=true;button.textContent='Working…'; try { const pass=form.elements.pass.value; const raw=localStorage.getItem(vaultKey); if(raw){const record=JSON.parse(raw);salt=bytes(record.salt);secret=await derive(pass,salt);Object.assign(state,verifiedBackup({format:'stillpoint-backup',version:1,entries:await unseal(record,secret)}));}else{if(pass!==form.elements.confirm.value)throw Error('Passphrases do not match.');salt=crypto.getRandomValues(new Uint8Array(16));secret=await derive(pass,salt);const old=JSON.parse(localStorage.getItem(key)||'{}');Object.assign(state,verifiedBackup({format:'stillpoint-backup',version:1,entries:{daily:{},phq:{},gad:{},...old}}));const record=await seal(state);localStorage.setItem(vaultKey,JSON.stringify(record));await unseal(JSON.parse(localStorage.getItem(vaultKey)),secret);localStorage.removeItem(key);} vaultSnapshot=localStorage.getItem(vaultKey);unlocked=true;document.querySelector('.sidebar').hidden=false;document.querySelector('.topbar').hidden=false;render(true); }catch(e){form.querySelector('#vault-error').textContent=e.message==='Passphrases do not match.'?e.message:'Unable to unlock or create vault. Check your passphrase and browser storage.';secret=null;}finally{busy=false;button.disabled=false;button.textContent='Continue';} }
+function gate(message='') { unlocked=false; document.querySelector('.sidebar').hidden=true; document.querySelector('.topbar').hidden=true; const exists=!!localStorage.getItem(vaultKey); screen.innerHTML=intro('Stillpoint','Your private mental health companion.')+`<section class="card"><h2>${exists?'Unlock your vault':'Create your private vault'}</h2><p>${exists?'Enter your existing vault passphrase.':'Use a passphrase of at least 12 characters. It cannot be recovered. Existing Stillpoint entries will be encrypted on this device.'}</p>${message?`<p class="notice">${escapeHtml(message)}</p>`:''}<form id="vault-form">${passField('pass','Passphrase',!exists)}${exists?'':passField('confirm','Confirm passphrase',true)}<button class="button" type="submit">Continue</button><p id="vault-error" role="alert"></p></form></section>`; }
+async function unlock(form) {
+ if(busy)return; busy=true; const button=form.querySelector('button[type=submit]');button.disabled=true;button.textContent='Working…';
+ try {const pass=form.elements.pass.value; const raw=localStorage.getItem(vaultKey); let loaded,k,sa,encoded=raw;
+ if(raw){const record=envelope(JSON.parse(raw));sa=bytes(record.salt);k=await derive(pass,sa);loaded=verifiedBackup({format:'stillpoint-backup',version:1,entries:await unseal(record,k)});if(localStorage.getItem(vaultKey)!==raw)throw Error('Vault changed.');}
+ else {if(pass.length<12||pass!==form.elements.confirm.value)throw Error('Passphrases must match and contain at least 12 characters.');sa=crypto.getRandomValues(new Uint8Array(16));k=await derive(pass,sa);const legacy=localStorage.getItem(key);const old=JSON.parse(legacy||'{}');loaded=verifiedBackup({format:'stillpoint-backup',version:1,entries:{daily:{},phq:{},gad:{},...old}});const record=await seal(loaded,k,sa);encoded=JSON.stringify(record);await unseal(JSON.parse(encoded),k);if(localStorage.getItem(vaultKey)!==null||localStorage.getItem(key)!==legacy)throw Error('Vault changed.');localStorage.setItem(vaultKey,encoded);if(localStorage.getItem(vaultKey)!==encoded)throw Error('Vault write failed.');try{localStorage.removeItem(key);}catch{announce('Vault created, but the old unencrypted copy could not be removed.');}}
+ Object.assign(state,loaded);salt=sa;secret=k;vaultSnapshot=encoded;unlocked=true;document.querySelector('.sidebar').hidden=false;document.querySelector('.topbar').hidden=false;lastActivity=Date.now();hiddenAt=document.hidden?lastActivity:null;scheduleLock();render(true);
+ }catch(e){form.querySelector('#vault-error').textContent=e.message.startsWith('Passphrases must')?e.message:'Unable to unlock or create vault. Check your passphrase and browser storage.';secret=null;salt=null;for(const group of groups)state[group]={};state.privacy=defaultPrivacy();}finally{busy=false;button.disabled=false;button.textContent='Continue';}
+}
 function announce(message) {
   const status = document.querySelector('#announcement');
   status.textContent = message;
@@ -145,6 +164,7 @@ function overview() {
     <div class="question-card-links">${links}</div></section>`;
   const latest = sortDays(state.daily)[0];
   return intro('Your overview','Track how you’re feeling and see what changes over time.') + `
+    ${backupDue()?`<section class="card backup-reminder"><h2>Backup reminder</h2><p>Keep an encrypted copy of your history in a safe place.</p><a class="text-button" href="#backup">Manage backup →</a></section>`:''}
     <section class="hero"><div><div class="kicker">${icon('moon')}<span>Daily check-in</span></div>
     <h2>${saved?'Today’s check-in is saved':'How was your day?'}</h2><p>Record your mood, anxiety, daily functioning, and sleep in about a minute.</p>
     <a class="button" href="#checkin">${saved?'Edit today’s check-in':'Start today’s check-in'} ${icon('arrow')}</a></div>
@@ -241,7 +261,7 @@ function history() {
   const checkins = sortDays(state.daily);
   const assessments = Object.keys(forms).flatMap(group=>sortDays(state[group]).map(day=>({group,day}))).sort((a,b)=>b.day.localeCompare(a.day));
   return intro('History','Review and edit your entries, or download a copy to share with your care team.') + `
-  <div class="stack"><section class="card"><div class="card-head"><div><h2>Backup and restore</h2><p>Keep a copy of your full history, including questionnaire answers.</p></div></div>
+  <div class="stack"><section class="card"><div class="card-head"><div><h2>Privacy and backups</h2><p>Manage vault security and keep an encrypted copy of your history.</p></div></div>
   <div class="actions"><a class="button secondary" href="#backup">Manage backup ${icon('arrow')}</a></div></section>
   <section class="card"><div class="card-head"><h2>Daily entries</h2>${checkins.length?'<button class="text-button" data-export="daily">Download CSV</button>':''}</div>
   ${checkins.length ? checkins.map(day=>historyRow('daily',day)).join('') : '<p>No daily check-ins yet.</p>'}</section>
@@ -387,7 +407,7 @@ function applyReportDates(form) {
 }
 function backupCounts(backup, current = {}) {
   const counts = {added:0, kept:0};
-  for (const [group,rows] of Object.entries(backup)) {
+  for (const group of groups) { const rows=backup[group]||{};
     for (const day of Object.keys(rows)) {
       counts[Object.hasOwn(current[group] || {},day)?'kept':'added']++;
     }
@@ -395,27 +415,40 @@ function backupCounts(backup, current = {}) {
   return counts;
 }
 function backupPage() {
-  const counts = pendingBackup && backupCounts(pendingBackup,state);
-  return intro('Backup and restore','Download your full history or bring it into another browser.')+`
+  const counts = pendingBackup && backupCounts(pendingBackup,state), p=state.privacy;
+  const opts=(values,selected)=>values.map(([v,label])=>`<option value="${v}" ${v===selected?'selected':''}>${label}</option>`).join('');
+  return intro('Privacy and backups','Manage your encrypted vault and keep recoverable copies of your data.')+`
   <div class="stack">
-    <section class="card"><h2>Download backup</h2><p>The JSON file includes daily entries, notes, motivation examples, and individual questionnaire answers, reflections, drafts and behavioural entries. It is encrypted with your current vault passphrase.</p>
+    <section class="card"><h2>Privacy preferences</h2><form id="privacy-form">
+    <label class="field">Lock after inactivity<select name="idleMinutes">${opts([[0,'Never automatically'],[1,'1 minute'],[5,'5 minutes'],[10,'10 minutes'],[15,'15 minutes'],[30,'30 minutes']],p.idleMinutes)}</select></label>
+    <label class="privacy-check"><input type="checkbox" name="backgroundLock" ${p.backgroundLock?'checked':''}> Lock when the app goes into the background</label>
+    <p class="hint">Automatic locking clears the unlocked screen. Saved entries and drafts remain encrypted. Current exercise answers are saved if possible; unsubmitted daily check-ins, questionnaires and behaviour logs may be lost. Save your work before leaving.</p>
+    <label class="field">Backup reminders<select name="backupDays">${opts([[0,'Off'],[7,'Every 7 days'],[14,'Every 14 days'],[30,'Every 30 days'],[60,'Every 60 days'],[90,'Every 90 days']],p.backupDays)}</select></label>
+    <p class="hint">Reminders appear on Overview only, not as phone notifications.</p><button type="submit" class="button">Save preferences</button></form></section>
+    <section class="card"><h2>Change passphrase</h2><p>Re-encrypt your current vault with a new passphrase. Older backups still require their original passphrase. Make a backup first.</p>
+    <form id="change-pass-form">${passField('current','Current passphrase')}${passField('newpass','New passphrase (12 characters minimum)',true)}${passField('confirmnew','Confirm new passphrase',true)}<button type="submit" class="button">Change passphrase</button><p id="change-pass-error" class="notice support" role="alert"></p></form></section>
+    <section class="card"><h2>Download encrypted backup</h2><p>Includes all six record groups, drafts and privacy preferences. Keep the file outside your GitHub repository and remember the passphrase used when it was created.</p><p><strong>Last backup export:</strong> ${escapeHtml(backupDateLabel())}</p><p class="hint">This records when a download was initiated, not whether the file was saved successfully. Verify the downloaded file below.</p>
     <button type="button" class="button" id="download-backup" ${storageError?'disabled':''}>Download backup</button></section>
-    <section class="card"><h2>Restore from a backup</h2><p>Restore adds missing entries. Existing daily entries and questionnaires for the same date, reflections with the same ID, and drafts for the same tool are kept.</p>
+    <section class="card"><h2>Verify or restore backup</h2><p>Choose a backup to check its integrity and preview its records. Verification does not change your vault. Restoring adds missing records only; matching entries and current privacy settings are kept.</p>
     <label class="field"><span>Select a Stillpoint JSON backup</span><input type="file" id="backup-file" accept=".json,application/json"></label>
-    <p class="notice support" id="backup-error" role="status"></p>
-    ${counts?`<div class="notice" id="restore-preview" tabindex="-1"><strong>Restore preview</strong>
-    <p>${counts.added} ${counts.added===1?'entry will':'entries will'} be added. ${counts.kept} ${counts.kept===1?'existing entry matches':'existing entries match'} entries in the backup and will be kept.</p>
-    <div class="actions"><button type="button" class="button" id="restore-backup" ${!counts.added||storageError?'disabled':''}>Restore entries</button>
-    <button type="button" class="button secondary" id="cancel-restore">Cancel</button></div></div>`:''}
-    </section>
-  </div>`;
+    ${pendingEncrypted?`<form id="backup-unlock-form">${passField('backupPass','Original backup passphrase')}<div class="actions"><button type="submit" class="button">Verify backup</button><button type="button" class="button secondary" id="cancel-restore">Cancel</button></div></form>`:''}
+    <p class="notice support" id="backup-error" role="status">${escapeHtml(backupMessage)}</p>
+    ${counts?`<div class="notice" id="restore-preview" tabindex="-1"><strong>Backup verified</strong><p>${counts.added} missing entries · ${counts.kept} matching entries will be kept.</p><div class="metrics">${groups.map(g=>`<div><strong>${Object.keys(pendingBackup[g]).length}</strong>${({daily:'Daily check-ins',phq:'PHQ-9',gad:'GAD-7',reflections:'Reflections',drafts:'Drafts',behaviour:'Behaviour logs'})[g]}</div>`).join('')}</div>
+    <div class="actions"><button type="button" class="button" id="restore-backup" ${!counts.added||storageError?'disabled':''}>Restore missing entries</button><button type="button" class="button secondary" id="cancel-restore">Done / cancel</button></div></div>`:''}
+    </section></div>`;
 }
 async function makeBackup() {
-  load();
-  if (storageError) return announce('Unable to read the entries for this backup.');
-  const contents = {format:'stillpoint-backup',version:1,exportedAt:new Date().toISOString(),entries:state};
-  try {downloadFile(JSON.stringify(await seal(contents),null,2),'application/json','stillpoint-backup-'+dateKey()+'.json');}
-  catch {announce('Backup could not be created. Your saved data has not changed.');}
+  if(!unlocked||busy||storageError)return announce('Please wait or unlock your vault before exporting.');
+  busy=true;let exported=false;
+  try {const snapshot=structuredClone(state), now=new Date().toISOString();snapshot.privacy.lastBackup=now;const contents={format:'stillpoint-backup',version:1,exportedAt:now,entries:snapshot};const record=await seal(contents);verifiedBackup(await unseal(record,secret));if(!unlocked||localStorage.getItem(vaultKey)!==vaultSnapshot)throw Error();downloadFile(JSON.stringify(record,null,2),'application/json','stillpoint-backup-'+dateKey()+'.json');exported=true;busy=false;if(await commit(snapshot)){render();announce('Encrypted backup download initiated. Keep the file somewhere safe.');}else announce('Backup download initiated, but its reminder date could not be saved.');}
+  catch {announce(exported?'Backup download initiated, but its reminder date could not be saved.':'Backup could not be created. Your saved data has not changed.');}finally{busy=false;}
+}
+async function savePrivacy(form){const next=structuredClone(state);const idleMinutes=Number(form.elements.idleMinutes.value),backupDays=Number(form.elements.backupDays.value);if(![0,1,5,10,15,30].includes(idleMinutes)||![0,7,14,30,60,90].includes(backupDays))return;Object.assign(next.privacy,{idleMinutes,backupDays,backgroundLock:form.elements.backgroundLock.checked});if(await commit(next)){lastActivity=Date.now();scheduleLock();render();announce('Privacy preferences saved.');}}
+async function changePassphrase(form){
+ if(!unlocked||busy)return;const err=form.querySelector('#change-pass-error'),button=form.querySelector('button[type=submit]');const current=form.elements.current.value, pass=form.elements.newpass.value;
+ if(pass.length<12||pass!==form.elements.confirmnew.value){err.textContent='New passphrases must match and contain at least 12 characters.';return;}
+ if(!confirm('Change the vault passphrase? Older backup files will still require their original passphrase.'))return;
+ busy=true;button.disabled=true;err.textContent='';let stage='current';try{const raw=vaultSnapshot,record=envelope(JSON.parse(raw)),oldKey=await derive(current,bytes(record.salt));await unseal(record,oldKey);stage='write';const newSalt=crypto.getRandomValues(new Uint8Array(16)),newKey=await derive(pass,newSalt),next=structuredClone(state),encrypted=await seal(next,newKey,newSalt),encoded=JSON.stringify(encrypted);if(JSON.stringify(await unseal(encrypted,newKey))!==JSON.stringify(next))throw Error();if(!unlocked||localStorage.getItem(vaultKey)!==raw)throw Error();localStorage.setItem(vaultKey,encoded);vaultSnapshot=encoded;secret=newKey;salt=newSalt;form.reset();render();announce('Passphrase changed. Create a new backup with your new passphrase.');}catch{err.textContent=stage==='current'?'Current passphrase is incorrect, or the vault could not be authenticated.':'Passphrase change failed. Check storage and unlock again if necessary.';}finally{busy=false;button.disabled=false;}
 }
 function verifiedBackup(backup) {
   const object = value => value !== null && typeof value==='object' && !Array.isArray(value);
@@ -480,36 +513,29 @@ function verifiedBackup(backup) {
       }
     }
   }
+  entries.privacy=defaultPrivacy();
+  const pref=backup.entries.privacy;
+  if(object(pref)){if([0,1,5,10,15,30].includes(pref.idleMinutes))entries.privacy.idleMinutes=pref.idleMinutes;if(typeof pref.backgroundLock==='boolean')entries.privacy.backgroundLock=pref.backgroundLock;if([0,7,14,30,60,90].includes(pref.backupDays))entries.privacy.backupDays=pref.backupDays;if(typeof pref.lastBackup==='string'&&Number.isFinite(Date.parse(pref.lastBackup)))entries.privacy.lastBackup=pref.lastBackup;}
   return entries;
 }
+function backupActive(read){return unlocked&&read===backupRead&&route().page==='backup';}
+function backupStatus(message){backupMessage=message;const node=document.querySelector('#backup-error');if(node)node.textContent=message;}
 async function readBackup(file) {
-  const read = ++backupRead;
-  pendingBackup = null;
-  render();
-  if (!file) return;
-  const error = document.querySelector('#backup-error');
-  error.textContent = 'Reading backup…';
-  try {
-    let raw=JSON.parse(await file.text()); if(raw.format==='stillpoint-encrypted'){const pass=prompt('Enter the passphrase used to encrypt this backup.');if(pass===null){if(read===backupRead && route().page==='backup')error.textContent='Restore cancelled.';return;}raw=await unseal(raw,await derive(pass,bytes(raw.salt)));} const entries=verifiedBackup(raw);
-    if (read!==backupRead || route().page!=='backup') return;
-    pendingBackup = entries;
-    render(false,'restore-preview');
-  } catch {
-    if (read!==backupRead || route().page!=='backup') return;
-    document.querySelector('#backup-error').textContent = 'Could not read this file as a Stillpoint backup. Choose a JSON file downloaded from Stillpoint.';
-    document.querySelector('#backup-file').focus();
-  }
+ const read=++backupRead;pendingBackup=null;pendingEncrypted=null;backupMessage='';render();if(!file)return;backupStatus('Reading backup…');
+ try{const raw=JSON.parse(await file.text());if(!backupActive(read))return;if(raw?.format==='stillpoint-encrypted'){pendingEncrypted=envelope(raw);backupMessage='Enter the passphrase used when this backup was created.';render(false,'pass-backupPass');}else{pendingBackup=verifiedBackup(raw);backupMessage='Legacy unencrypted backup. Handle the file privately.';render(false,'restore-preview');}}
+ catch(e){if(backupActive(read))backupStatus(e.message.startsWith('Malformed')||e.message.startsWith('Unsupported')?e.message:'Invalid or unsupported Stillpoint JSON backup. Choose a file exported from Stillpoint.');}
 }
+async function verifyEncryptedBackup(form){if(!pendingEncrypted||busy)return;const read=backupRead,record=pendingEncrypted,button=form.querySelector('button[type=submit]');button.disabled=true;backupStatus('Verifying backup…');try{let raw;try{raw=await unseal(record,await derive(form.elements.backupPass.value,bytes(record.salt)));}catch{if(backupActive(read))backupStatus('Unable to decrypt. The passphrase may be incorrect or the file may be damaged.');return;}if(!backupActive(read))return;try{pendingBackup=verifiedBackup(raw);}catch{backupStatus('Decryption succeeded, but the backup contents are invalid or unsupported.');return;}pendingEncrypted=null;backupMessage='';render(false,'restore-preview');}finally{button.disabled=false;}}
 async function restoreBackup() {
   if (!pendingBackup) return;
   try {
     const current = structuredClone(state);
     const counts = backupCounts(pendingBackup,current);
     if (counts.added) {
-      for (const [group,rows] of Object.entries(pendingBackup)) current[group] = {...rows,...current[group]};
+      for (const group of groups) current[group] = {...pendingBackup[group],...current[group]};
       if(!await commit(current)) throw Error("Save failed");
     }
-    pendingBackup = null;
+    pendingBackup = null; pendingEncrypted=null; backupMessage='';
     load();
     render(false,'backup-file');
     announce(`Restored ${counts.added} ${counts.added===1?'entry':'entries'}. Existing entries were kept.`);
@@ -592,13 +618,14 @@ document.querySelector('nav a[href="#respond"]').addEventListener('click',event=
 screen.addEventListener('click', async event => {
   const button = event.target.closest('button');
   if (!button) return;
+  if(button.dataset.showPass){const input=document.getElementById(button.dataset.showPass);if(input){const visible=input.type==='password';input.type=visible?'text':'password';button.textContent=visible?'Hide':'Show';button.setAttribute('aria-pressed',String(visible));}return;}
   if(button.dataset.toolAction)return toolAction(button);
   if (button.id==='print-report') {if(confirm('Printed or PDF summaries are unencrypted. Continue?'))openPrint();return;}
   if (button.id==='download-backup') return makeBackup();
   if (button.id==='restore-backup') return restoreBackup();
   if (button.id==='cancel-restore') {
     backupRead++;
-    pendingBackup = null;
+    pendingBackup = null; pendingEncrypted=null; backupMessage='';
     render(false,'backup-file');
     return;
   }
@@ -623,6 +650,9 @@ screen.addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.target;
   if(form.id==='vault-form')return unlock(form);
+  if(form.id==='privacy-form')return savePrivacy(form);
+  if(form.id==='change-pass-form')return changePassphrase(form);
+  if(form.id==='backup-unlock-form')return verifyEncryptedBackup(form);
   if(form.id==='tool-form')return toolSubmit(form,event.submitter);
   if(form.id==='behaviour-form')return saveBehaviour(form);
   if (form.id==='summary-range') return applyReportDates(form);
@@ -659,7 +689,7 @@ window.addEventListener('hashchange', () => {
   }
   toolId=null;
   if (route().page!=='backup') {
-    pendingBackup = null;
+    pendingBackup = null; pendingEncrypted=null; backupMessage='';
     backupRead++;
   }
   render(true);
@@ -667,24 +697,31 @@ window.addEventListener('hashchange', () => {
 window.addEventListener('storage', event => {
   if(event.key===vaultKey && unlocked){lockVault(true);}
 });
-function lockVault(external=false) {
+function lockVault(external=false,automatic=false,message='') {
   if(!unlocked)return;
   if(!external && busy){announce('A save is in progress. Please try again.');return;}
-  if(!external && screen.querySelector('form[data-edited="true"]') && !confirm('Lock and discard unsaved changes?'))return;
-  unlocked=false;secret=null;salt=null;vaultSnapshot=null;toolId=null;pendingBackup=null;backupRead++;selectedReportNotes.clear();reportRange={start:dateAdd(dateKey(),-29),end:dateKey()};
-  for(const group of Object.keys(state))state[group]={};
-  gate();screen.querySelector('input[name=pass]')?.focus();
-  if(external)announce('Vault changed in another tab. Unlock again to see the latest data.');
+  if(!external && !automatic && screen.querySelector('form[data-edited="true"]') && !confirm('Lock and discard unsaved changes?'))return;
+  clearTimeout(idleTimer);unlocked=false;secret=null;salt=null;vaultSnapshot=null;toolId=null;pendingBackup=null;pendingEncrypted=null;backupMessage='';backupRead++;selectedReportNotes.clear();reportRange={start:dateAdd(dateKey(),-29),end:dateKey()};
+  for(const group of groups)state[group]={};state.privacy=defaultPrivacy();
+  clearTimeout(announcementTimeout);document.querySelector('#announcement').textContent='';
+  gate(external?'Vault changed in another tab. Unlock again to see the latest data.':message);screen.querySelector('input[name=pass]')?.focus();
 }
+function scheduleLock(){clearTimeout(idleTimer);if(!unlocked||!state.privacy.idleMinutes)return;const remaining=state.privacy.idleMinutes*60000-(Date.now()-lastActivity);idleTimer=setTimeout(checkAutoLock,Math.max(0,remaining));}
+async function checkAutoLock(){if(!unlocked||autoLocking)return;const p=state.privacy,background=p.backgroundLock&&hiddenAt!==null,expired=p.idleMinutes>0&&Date.now()-lastActivity>=p.idleMinutes*60000;if(!background&&!expired){scheduleLock();return;}if(busy){clearTimeout(idleTimer);idleTimer=setTimeout(checkAutoLock,250);return;}autoLocking=true;let message='Vault locked automatically.';try{const form=screen.querySelector('form[data-edited="true"]');if(form?.id==='tool-form'&&toolId&&state.drafts[toolId]){const d=structuredClone(state.drafts[toolId]);Object.assign(d.answers,Object.fromEntries(new FormData(form)));message=await persist('drafts',toolId,d)?'Vault locked automatically. Your current exercise draft was saved.':'Vault locked automatically. Latest exercise edits could not be saved; previous draft is retained.';}else if(form)message='Vault locked automatically. Unsubmitted changes were discarded; saved entries are unchanged.';if(unlocked)lockVault(false,true,message);}finally{autoLocking=false;}}
+function activity(){if(!unlocked||document.hidden)return;const p=state.privacy;if((p.backgroundLock&&hiddenAt!==null)||(p.idleMinutes&&Date.now()-lastActivity>=p.idleMinutes*60000)){checkAutoLock();return;}lastActivity=Date.now();scheduleLock();}
+for(const name of ['pointerdown','keydown','input','wheel','touchstart'])document.addEventListener(name,activity,{passive:true});
 document.getElementById('lock-app').addEventListener('click',()=>lockVault());
 window.addEventListener('beforeunload',event=>{if(unlocked && (busy || screen.querySelector('form[data-edited="true"]'))){event.preventDefault();event.returnValue='';}});
 function refreshReminderDate() {
+  if(!unlocked||busy||autoLocking)return;
   const {page,group} = route();
   if (renderedDay!==dateKey() && (page==='overview' || (page==='questionnaires' && !group))) render();
 }
-window.addEventListener('focus',refreshReminderDate);
+window.addEventListener('focus',()=>{checkAutoLock();if(unlocked&&!autoLocking)refreshReminderDate();});
 document.addEventListener('visibilitychange',() => {
-  if (!document.hidden) refreshReminderDate();
+  if(!unlocked)return;
+  if(document.hidden){hiddenAt=Date.now();checkAutoLock();}
+  else {const mustLock=state.privacy.backgroundLock&&hiddenAt!==null;checkAutoLock();if(!mustLock)hiddenAt=null;if(unlocked&&!autoLocking&&!mustLock)refreshReminderDate();}
 });
 const urgeStages=[{name:'Relabel',desc:'Notice and name what you’re experiencing. An urge can feel powerful, but experiencing an urge doesn’t mean you have to act on it. You can acknowledge what you’re feeling without judging yourself.',example:'“I’m noticing an urge to engage in an addictive behaviour. This is an urge, not something I have to act on. I can acknowledge this feeling and choose what happens next.”'},{name:'Reattribute',desc:'Urges can arise from learned patterns in the brain and may be influenced by emotions, stress, habits, physical sensations, or unmet needs. Consider what might be contributing to this urge, without blaming or judging yourself.',example:'“My brain may have learned to associate this behaviour with relief or reward. I can explore what might have triggered this urge without needing to act on it.”'},{name:'Refocus',desc:'Urges often change in intensity over time. Rather than fighting the urge or criticizing yourself for experiencing it, consider what you need right now. You can choose an activity that supports that need or helps you redirect your attention for the next 10–15 minutes.'},{name:'Revalue',desc:'Addictive behaviours can offer a sense of immediate relief, comfort, or reward. At the same time, they may have consequences that conflict with what matters to you. Consider both the short-term appeal of acting on the urge and its possible longer-term effects on your life.'},{name:'Recreate',desc:'Whatever happened with this urge, you can choose what comes next. Consider the kind of life you want to create and the values that matter most to you. Every small action aligned with those values is an opportunity to move in that direction.'}];
 const tools = {
