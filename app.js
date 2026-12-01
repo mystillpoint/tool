@@ -34,7 +34,7 @@ const forms = {
 };
 const frequency = ['Not at all','Several days','More than half the days','Nearly every day'];
 const difficulty = ['Not difficult at all','Somewhat difficult','Very difficult','Extremely difficult'];
-const titles = {overview:'Home',monitor:'Monitor',reflect:'Reflect',checkin:'Daily check-in',questionnaires:'Questionnaires',trends:'Trends',history:'History',summary:'Appointment summary',backup:'Settings',respond:'Respond',events:'Significant events',results:'Questionnaire results'};
+const titles = {overview:'Home',monitor:'Monitor',reflect:'Reflect',checkin:'Daily check-in',questionnaires:'Questionnaires',trends:'Trends',history:'History',summary:'Appointment summary',backup:'Settings',respond:'Respond',events:'Significant events',results:'Questionnaire results',discussion:'Discussion list', 'reflection-edit':'Edit reflection'};
 const icon = name => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const dateKey = (date = new Date()) => [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
@@ -47,9 +47,9 @@ const dateAdd = (day, offset) => {
 const displayDate = (day, opts = {month:'short',day:'numeric',year:'numeric'}) => parseDay(day).toLocaleDateString(undefined,opts);
 const sortDays = rows => Object.keys(rows).sort().reverse();
 const total = answers => answers.reduce((sum,value) => sum+value,0);
-const groups = ['daily','phq','gad','reflections','drafts','behaviour','events'];
-const defaultPrivacy = () => ({idleMinutes:5,backgroundLock:false,backupDays:30,lastBackup:null});
-const state = {daily:{}, phq:{}, gad:{}, reflections:{}, drafts:{}, behaviour:{}, events:{}, privacy:defaultPrivacy()};
+const groups = ['daily','phq','gad','reflections','drafts','behaviour','events','topics'];
+const defaultPrivacy = () => ({idleMinutes:5,backgroundLock:false,backupDays:30,lastBackup:null,reportTypes:null});
+const state = {daily:{}, phq:{}, gad:{}, reflections:{}, drafts:{}, behaviour:{}, events:{}, topics:{}, privacy:defaultPrivacy()};
 let idleTimer, lastActivity=0, hiddenAt=null, autoLocking=false, pendingEncrypted=null, backupMessage='';
 let storageError = false;
 let activeHash;
@@ -187,7 +187,7 @@ function monitor() {
   return intro('Monitor','Check in with yourself and track your mental health over time.')+`<div class="stack"><section class="card"><h2>Daily check-in</h2><p>${state.daily[dateKey()]?'Today’s entry is saved. You can update it if needed.':'Record your symptoms, sleep and everyday functioning.'}</p><a class="button" href="#checkin">${state.daily[dateKey()]?'Edit today’s check-in':'Start check-in'} ${icon('arrow')}</a></section><section class="card"><h2>Questionnaires</h2><p>PHQ-9 and GAD-7 are suggested every two weeks.</p><div class="destination-list">${questionnaireLinks()}</div><div class="actions"><a class="button secondary" href="#questionnaires">All questionnaires</a></div></section><section class="card"><h2>Significant events</h2><p>Record treatment sessions, medication changes or life events for context in your trends.</p><a class="button secondary" href="#events">Manage events ${icon('arrow')}</a></section></div>`;
 }
 function reflect() {
-  return intro('Reflect','Revisit your experiences and prepare for conversations with your care team.')+`<section class="card"><div class="destination-list">${destination('#trends','chart','Trends','Explore symptom and questionnaire patterns.')}${destination('#history','clock','History','Review saved check-ins and questionnaire results.')}${destination('#respond/history','book','Reflection history','Review saved exercises and behaviour logs.')}${destination('#summary','list','Appointment summary','Prepare a report for your care team.')}</div></section>`;
+  return intro('Reflect','Revisit your experiences and prepare for conversations with your care team.')+`<section class="card"><div class="destination-list">${destination('#trends','chart','Trends','Explore symptom and questionnaire patterns.')}${destination('#history','clock','History','Review saved check-ins and questionnaire results.')}${destination('#respond/history','book','Reflection history','Review saved exercises and behaviour logs.')}${destination('#summary','list','Appointment summary','Prepare a report for your care team.')}${destination('#discussion','list','Discussion list','Keep track of topics for your appointments.')}</div></section>`;
 }
 const ratingAnchors={depression:['No noticeable low mood','Moderate low mood, flatness or hopelessness','Extremely intense low mood'],anxiety:['No noticeable anxiety','Moderate worry or tension','Extremely intense anxiety'],impact:['No interference','Moderate interference with activities','Extreme interference with everyday activities'],overwhelm:['Not overwhelmed','Moderately overwhelmed','Extremely overwhelmed']};
 function ratingGuide(metric){return `<div class="rating-anchors"><span>0 · ${ratingAnchors[metric.key][0]}</span><span>5 · ${ratingAnchors[metric.key][1]}</span><span>10 · ${ratingAnchors[metric.key][2]}</span></div>`;}
@@ -260,15 +260,23 @@ function historyRow(group,day) {
   ${entry.notes?`<p class="entry-notes">${escapeHtml(entry.notes)}</p>`:''}
   ${entry.motivation?`<p class="entry-notes"><strong>Motivation</strong> · ${escapeHtml(entry.motivation)}</p>`:''}</article>`;
 }
-function historyPage() {
-  const checkins = sortDays(state.daily);
-  const assessments = Object.keys(forms).flatMap(group=>sortDays(state[group]).map(day=>({group,day}))).sort((a,b)=>b.day.localeCompare(a.day));
-  return intro('History','Review and edit your entries, or download a copy to share with your care team.') + `
-  <div class="stack"><section class="card"><div class="card-head"><h2>Daily entries</h2>${checkins.length?'<button class="text-button" data-export="daily">Download CSV</button>':''}</div>
-  ${checkins.length ? checkins.map(day=>historyRow('daily',day)).join('') : '<p>No daily check-ins yet.</p>'}</section>
-  <section class="card"><div class="card-head"><h2>Questionnaire scores</h2>${assessments.length?'<button class="text-button" data-export="scores">Download CSV</button>':''}</div>
-  ${assessments.length?assessments.map(({group,day})=>historyRow(group,day)).join(''):'<p>No questionnaire scores yet.</p>'}</section><section class="card"><h2>Therapeutic reflections</h2><p>Review saved exercises and daily behaviour logs.</p><a class="button secondary" href="#respond/history">View reflection history ${icon('arrow')}</a></section></div>`;
+function historyPage(){return intro('History','Find and review saved entries. Search stays on this device.')+historyControls(false);}
+function historyControls(reflectionsOnly){
+ const types=reflectionsOnly?[['all','All reflections and logs'],['urge','4 Steps + 1'],['cbt','CBT'],['dbt','DBT'],['behaviour','Behaviour logs']]:[['all','All entries'],['daily','Daily check-ins'],['phq','PHQ-9'],['gad','GAD-7'],['urge','4 Steps + 1'],['cbt','CBT'],['dbt','DBT'],['events','Significant events'],['behaviour','Behaviour logs']];
+ if(!types.some(([k])=>k===historyFilter.type)){historyFilter.type='all';historyFilter.page=1;}
+ return `<div class="stack"><section class="card"><form id="history-filter"><label class="field">Search<input name="q" type="search" value="${escapeHtml(historyFilter.q)}" placeholder="Search entries and notes"></label><div class="history-filters"><label class="field">Type<select name="type">${types.map(([k,l])=>`<option value="${k}" ${historyFilter.type===k?'selected':''}>${l}</option>`).join('')}</select></label><label class="field">From (optional)<input type="date" name="start" value="${historyFilter.start}"></label><label class="field">Through (optional)<input type="date" name="end" value="${historyFilter.end}"></label></div><div class="actions"><button class="button">Apply filters</button><button type="button" class="button secondary" data-history="clear">Clear filters</button></div></form></section><section class="card" id="history-results">${historyResults(reflectionsOnly)}</section></div>`;
 }
+function historyResults(only){
+ const rows=[];const add=(type,id,day,search,markup,stamp=day)=>rows.push({type,id,day,search,markup,stamp});
+ if(!only){for(const g of ['daily','phq','gad'])for(const [d,r] of Object.entries(state[g]))add(g,d,d,JSON.stringify(r)+' '+(forms[g]?.name||'daily check-in'),()=>historyRow(g,d));for(const [id,e] of Object.entries(state.events))add('events',id,e.day,`${e.title} ${e.category} ${e.notes}`,()=>eventList([[id,e]],true));}
+ for(const [id,r] of Object.entries(state.reflections))add(r.tool,id,reflectionDay(r),`${tools[r.tool]?.title} ${reflectionText(r)}`,()=>reflectionEntry(id,r),r.createdAt);
+ for(const [day,r] of Object.entries(state.behaviour))add('behaviour',day,day,`Behaviour log ${r.count} ${r.notes}`,()=>`<article class="history-item"><h3>Behaviour log · ${displayDate(day)}</h3><p>Count: ${r.count}</p><p class="entry-notes">${escapeHtml(r.notes)}</p><button class="text-button danger" data-tool-action="delete-behaviour" data-id="${escapeHtml(day)}">Delete</button></article>`);
+ const f=historyFilter,q=f.q.trim().toLowerCase();const matches=rows.filter(r=>(f.type==='all'||r.type===f.type)&&(!f.start||r.day>=f.start)&&(!f.end||r.day<=f.end)&&(!q||(r.search+' '+r.day+' '+displayDate(r.day)).toLowerCase().includes(q))).sort((a,b)=>b.day.localeCompare(a.day)||b.stamp.localeCompare(a.stamp)||a.id.localeCompare(b.id));
+ const pages=Math.max(1,Math.ceil(matches.length/20));f.page=Math.min(pages,Math.max(1,f.page));return `<h2>Saved entries</h2><p class="hint" role="status">${matches.length} matching ${matches.length===1?'entry':'entries'} · Page ${f.page} of ${pages}</p>${matches.slice((f.page-1)*20,f.page*20).map(r=>r.markup()).join('')||'<p>No matching entries.</p>'}<div class="actions"><button class="button secondary" data-history="prev" ${f.page<=1?'disabled':''}>Previous</button><button class="button secondary" data-history="next" ${f.page>=pages?'disabled':''}>Next</button></div><p class="hint">CSV exports are available in Settings.</p>`;
+}
+function refreshHistory(){const node=document.getElementById('history-results');if(node)node.innerHTML=historyResults(location.hash==='#respond/history');}
+function applyHistory(form){const d=new FormData(form),start=d.get('start'),end=d.get('end');if((start&&!validDay(start))||(end&&!validDay(end))||(start&&end&&start>end))return announce('Choose a valid date range.');historyFilter={q:d.get('q'),type:d.get('type'),start,end,page:1};refreshHistory();}
+
 function csvCell(value) {
   let text = String(value ?? '');
   // Guard user-written text against spreadsheet formula evaluation.
@@ -300,7 +308,7 @@ function validDay(value) {
 }
 
 let reportRange = {start:dateAdd(dateKey(),-29),end:dateKey()};
-const selectedReportNotes = new Set();
+let reportTypes=null; const reportOverrides=new Map(); let historyFilter={q:'',type:'all',start:'',end:'',page:1};
 let pendingBackup = null;
 let backupRead = 0;
 
@@ -322,68 +330,43 @@ function reportAverages(days) {
 }
 const reflectionDay = r => dateKey(new Date(r.createdAt));
 const answerLabel = (tool,k) => k==='before'?'Intensity before (0–10)':k==='after'?'Intensity after (0–10)':tools[tool]?.steps.flatMap(s=>s.fields).find(f=>f[0]===k)?.[1]||k;
-function reportNotes(days) {
-  return [...Object.entries(state.events).filter(([,e])=>e.day>=reportRange.start&&e.day<=reportRange.end).map(([id,e])=>({id:'event/'+id,day:e.day,label:'Significant event',text:e.category+' · '+e.title+(e.notes?'\n'+e.notes:'')})),...Object.entries(state.reflections).filter(([,r])=>reflectionDay(r)>=reportRange.start&&reflectionDay(r)<=reportRange.end).map(([id,r])=>({id:'reflection/'+id,day:reflectionDay(r),label:tools[r.tool]?.title||'Reflection',text:Object.entries(r.answers).filter(([,v])=>v!==''&&v!=null).map(([k,v])=>`${answerLabel(r.tool,k)}: ${v}`).join('\n')})).filter(note=>note.text),...days.flatMap(day => ['notes','motivation'].flatMap(field => {
-    const text = state.daily[day][field];
-    return text ? [{id:`${day}/${field}`, day, label:field==='notes'?'Daily note':'Motivation', text}] : [];
-  }))];
-}
-function reportContent() {
-  const {start,end} = reportRange;
-  const days = reportRows(start,end);
-  const scores = questionnaireRows(start,end);
-  const notes = reportNotes(days).filter(note => selectedReportNotes.has(note.id));
-  const averages = reportAverages(days);
-  const weekGroups = new Map();
-  for (const day of [...days].reverse()) {
-    const daysFromStart = (Date.parse(day)-Date.parse(start))/86400000;
-    const week = dateAdd(start,Math.floor(daysFromStart/7)*7);
-    if (!weekGroups.has(week)) weekGroups.set(week,[]);
-    weekGroups.get(week).push(day);
-  }
-  return `<article class="card report-preview" aria-labelledby="report-title"><h2 id="report-title">Stillpoint appointment summary</h2>
-    <p>${displayDate(start)} – ${displayDate(end)}</p>
-    <section><h3>Daily check-ins</h3>
-    <p>${days.length} ${days.length===1?'day':'days'} logged. Averages use available ratings.</p>
-    ${days.length?`<div class="metrics">${metrics.map((metric,index)=>`<div><strong>${averages[index]}</strong>${metric.label}</div>`).join('')}</div>
-      <div class="report-table"><table><caption>Weekly averages</caption><thead><tr><th scope="col">Dates</th><th scope="col">Days logged</th>
-      ${metrics.map(metric=>`<th scope="col">${metric.label}</th>`).join('')}</tr></thead><tbody>
-      ${Array.from(weekGroups,([week,logged])=>`<tr><th scope="row">${displayDate(week,{month:'short',day:'numeric'})} – ${displayDate([dateAdd(week,6),end].sort()[0],{month:'short',day:'numeric'})}</th>
-        <td>${logged.length}</td>${reportAverages(logged).map(value=>`<td>${value}</td>`).join('')}</tr>`).join('')}
-      </tbody></table></div>`:'<p>No daily check-ins in this range.</p>'}</section>
-    <section><h3>Questionnaire scores</h3>
-    ${scores.length?`<div class="report-table"><table><thead><tr><th scope="col">Date</th><th scope="col">Questionnaire</th><th scope="col">Score</th><th scope="col">Functioning difficulty</th></tr></thead>
-    <tbody>${scores.map(({group,day})=>{
-      const entry = state[group][day];
-      return `<tr><th scope="row">${displayDate(day)}</th><td>${forms[group].name}</td><td>${total(entry.answers)} / ${forms[group].prompts.length*3}</td><td>${difficulty[entry.difficulty] || '—'}</td></tr>`;
-    }).join('')}</tbody></table></div>`:'<p>No questionnaire scores in this range.</p>'}</section>
-    ${notes.length?`<section><h3>Selected notes</h3>${notes.map(note=>`<div class="report-note"><strong>${displayDate(note.day)} · ${note.label}</strong>
-    <p class="entry-notes">${escapeHtml(note.text)}</p></div>`).join('')}</section>`:''}</article>`;
-}
-function summary() {
-  const {start,end} = reportRange;
-  const notes = reportNotes(reportRows(start,end));
-  return intro('Appointment summary','Choose a date range and the notes you want to share.')+`
-  <div class="stack">
-    <section class="card summary-controls">
-      <form id="summary-range">
-        <div class="summary-dates">
-          <label class="field"><span>From</span><input type="date" name="start" min="1900-01-01" max="${dateKey()}" value="${start}" required></label>
-          <label class="field"><span>Through</span><input type="date" name="end" min="1900-01-01" max="${dateKey()}" value="${end}" required></label>
-          <button class="button secondary">Apply dates</button>
-        </div>
-        <p class="notice support" id="summary-error" role="status"></p>
-      </form>
-      <details class="report-notes" ${notes.some(note=>selectedReportNotes.has(note.id))?'open':''}>
-        <summary>Choose notes, motivation examples, reflections and events</summary>
-        ${notes.length ? `<div class="note-selection">${notes.map(note=>`<label><input type="checkbox" value="${escapeHtml(note.id)}" data-report-note ${selectedReportNotes.has(note.id)?'checked':''}>
-          <span><strong>${displayDate(note.day)} · ${note.label}</strong><span class="entry-notes">${escapeHtml(note.text)}</span></span></label>`).join('')}</div>` : '<p class="hint">No notes, reflections or events in this date range.</p>'}
-      </details>
-      <div class="actions"><button class="button" id="print-report" type="button">Print / Save as PDF</button></div>
-    </section>
-    <div id="summary-preview">${reportContent()}</div>
-  </div>`;
-}
+const reportGroups=[
+ {label:'Symptom tracking',types:[['dailyAvg','Daily symptom averages'],['weeklyAvg','Weekly averages'],['charts','Symptom trend charts'],['optional','Sleep and overwhelm']]},
+ {label:'Questionnaires',types:[['phq','PHQ-9 results'],['gad','GAD-7 results']]},
+ {label:'Significant events',types:eventCategories.map(c=>['event:'+c,c])},
+ {label:'Daily check-in notes',types:[['notes','Daily notes'],['motivation','Motivation examples']]},
+ {label:'Therapeutic reflections',types:[['urge','4 Steps + 1'],['cbt','CBT thought records'],['dbt','DBT emotion regulation']]},
+ {label:'Behaviour tracking',types:[['behaviourCount','Behaviour frequency'],['behaviourNotes','Behaviour notes']]},
+ {label:'Appointment discussion list',types:[['openTopics','Outstanding topics (all dates)'],['closedTopics','Previously discussed topics']]}];
+const reportTypeKeys=reportGroups.flatMap(g=>g.types.map(([k])=>k));
+const reportDefaults=['dailyAvg','weeklyAvg','charts','optional','phq','gad','openTopics'];
+const recordTypes=new Set(reportTypeKeys.filter(k=>!['dailyAvg','weeklyAvg','charts','optional'].includes(k)));
+function typesSelected(){if(reportTypes===null)reportTypes=new Set(state.privacy.reportTypes??reportDefaults);return reportTypes;}
+function reflectionText(r){return Object.entries(r.answers||{}).filter(([,v])=>v!==''&&v!=null).map(([k,v])=>`${answerLabel(r.tool,k)}: ${v}`).join('\n');}
+function reportNotes(days){const inRange=day=>day>=reportRange.start&&day<=reportRange.end;return [
+ ...questionnaireRows(reportRange.start,reportRange.end).map(({group,day})=>{const e=state[group][day],score=total(e.answers);return {id:'score/'+group+'/'+day,day,type:group,label:forms[group].name,text:`${score} / ${forms[group].prompts.length*3} · ${severity(group,score)}`};}),
+ ...Object.entries(state.events).filter(([,e])=>inRange(e.day)).map(([id,e])=>({id:'event/'+id,day:e.day,type:'event:'+e.category,label:e.category+' event',text:e.title+(e.notes?'\n'+e.notes:'')})),
+ ...Object.entries(state.reflections).filter(([,r])=>inRange(reflectionDay(r))).map(([id,r])=>({id:'reflection/'+id,day:reflectionDay(r),type:r.tool,label:tools[r.tool]?.title||'Reflection',text:reflectionText(r)})),
+ ...days.flatMap(day=>['notes','motivation'].flatMap(field=>{const text=state.daily[day][field];return text?[{id:day+'/'+field,day,type:field,label:field==='notes'?'Daily note':'Motivation',text}]:[]})),
+ ...Object.entries(state.behaviour).filter(([day])=>inRange(day)).flatMap(([day,r])=>[{id:'count/'+day,day,type:'behaviourCount',label:'Behaviour frequency',text:String(r.count)},...(r.notes?[{id:'behaviour-note/'+day,day,type:'behaviourNotes',label:'Behaviour note',text:r.notes}]:[])]),
+ ...Object.entries(state.topics).filter(([,t])=>!t.discussedAt||inRange(dateKey(new Date(t.discussedAt)))).map(([id,t])=>({id:'topic/'+id,day:dateKey(new Date(t.discussedAt||t.createdAt)),type:t.discussedAt?'closedTopics':'openTopics',label:t.discussedAt?'Discussed':'Outstanding',text:t.text}))
+ ].filter(n=>n.text!=='').sort((a,b)=>a.day.localeCompare(b.day)||a.id.localeCompare(b.id));}
+function includedNote(n){return reportOverrides.has(n.id)?reportOverrides.get(n.id):typesSelected().has(n.type);}
+function setReportType(type,on,notes){if(on)typesSelected().add(type);else typesSelected().delete(type);for(const n of notes)if(n.type===type)reportOverrides.delete(n.id);}
+function reportControls(){const notes=reportNotes(reportRows(reportRange.start,reportRange.end)),selected=typesSelected();return reportGroups.map((g,i)=>{const groupNotes=notes.filter(n=>g.types.some(([k])=>k===n.type));return `<section class="report-group" data-group-index="${i}"><label class="report-choice"><input type="checkbox" data-report-group="${i}"><span><strong>${escapeHtml(g.label)}</strong> <span class="hint" id="report-group-count-${i}"></span></span></label><details class="report-customize"><summary>Customize ${escapeHtml(g.label.toLowerCase())}</summary>${g.types.map(([k,l])=>{const list=notes.filter(n=>n.type===k);return `<div class="report-type"><label class="report-choice"><input type="checkbox" data-report-type="${escapeHtml(k)}" ${selected.has(k)?'checked':''}><span>${escapeHtml(l)}${recordTypes.has(k)?` <span class="hint" data-type-count="${escapeHtml(k)}"></span>`:''}</span></label>${recordTypes.has(k)&&list.length?`<details class="report-entries"><summary>Choose individual entries (${list.length})</summary>${list.map(n=>`<label class="report-choice report-entry-choice"><input type="checkbox" data-report-note value="${escapeHtml(n.id)}" ${includedNote(n)?'checked':''}><span><strong>${displayDate(n.day)} · ${escapeHtml(n.label)}</strong><span class="entry-notes">${escapeHtml(n.text)}</span></span></label>`).join('')}</details>`:''}</div>`;}).join('')}</details></section>`;}).join('');}
+function syncReportControls(){if(!document.getElementById('report-options'))return;const notes=reportNotes(reportRows(reportRange.start,reportRange.end));const statuses=new Map();for(const k of reportTypeKeys){const list=notes.filter(n=>n.type===k);const count=list.filter(includedNote).length;const status=list.length?{all:count===list.length,any:count>0}:{all:typesSelected().has(k),any:typesSelected().has(k)};statuses.set(k,status);const el=[...screen.querySelectorAll('[data-report-type]')].find(x=>x.dataset.reportType===k);if(el){el.checked=status.all;el.indeterminate=status.any&&!status.all;}const label=[...screen.querySelectorAll('[data-type-count]')].find(x=>x.dataset.typeCount===k);if(label)label.textContent=`· ${count}/${list.length}`;}
+ for(const input of screen.querySelectorAll('[data-report-note]')){const n=notes.find(n=>n.id===input.value);if(n)input.checked=includedNote(n);}
+ reportGroups.forEach((g,i)=>{const st=g.types.map(([k])=>statuses.get(k)),all=st.every(x=>x.all),any=st.some(x=>x.any);const input=screen.querySelector(`[data-report-group="${i}"]`);if(input){input.checked=all;input.indeterminate=any&&!all;}const label=document.getElementById('report-group-count-'+i);if(label){const rows=notes.filter(n=>g.types.some(([k])=>k===n.type));label.textContent=(all?'All':any?'Partial':'Excluded')+(rows.length?` · ${rows.filter(includedNote).length}/${rows.length} entries`:'');}});}
+function updateReport(){syncReportControls();document.getElementById('summary-preview').innerHTML=reportContent();}
+function reportChart(days,metricList,max){const {start,end}=reportRange,span=Math.max(1,(Date.parse(end)-Date.parse(start))/86400000);const x=d=>35+(Date.parse(d)-Date.parse(start))/86400000/span*479,y=v=>142-v/max*126;const lines=[0,.25,.5,.75,1].map(r=>`<line x1="35" x2="514" y1="${y(r*max)}" y2="${y(r*max)}" stroke="#ece7f3"/><text x="27" y="${y(r*max)+4}" text-anchor="end">${r*max}</text>`).join('');const paths=metricList.map(m=>{let last=null,p='';const dots=[...days].reverse().filter(d=>Number.isFinite(state.daily[d][m.key])).map(d=>{const v=state.daily[d][m.key];p+=`${last&&dateAdd(last,1)===d?'L':'M'}${x(d)},${y(v)} `;last=d;return `<circle cx="${x(d)}" cy="${y(v)}" r="2.5" fill="${m.color}"/>`;}).join('');return `<path d="${p}" stroke="${m.color}" stroke-width="2" fill="none"/>${dots}`;}).join('');return legend(metricList)+`<div class="chart-wrap"><svg class="plot" viewBox="0 0 529 175" role="img" aria-label="Daily ratings, ${escapeHtml(displayDate(start))} to ${escapeHtml(displayDate(end))}">${lines}${paths}<text x="35" y="166">${displayDate(start,{month:'short',day:'numeric'})}</text><text x="514" y="166" text-anchor="end">${displayDate(end,{month:'short',day:'numeric'})}</text></svg></div>`;}
+function reportContent(){const {start,end}=reportRange,days=reportRows(start,end),selected=typesSelected(),notes=reportNotes(days).filter(includedNote),scores=questionnaireRows(start,end).filter(({group,day})=>includedNote({id:'score/'+group+'/'+day,type:group})).reverse(),ms=metrics.filter(m=>selected.has('optional')||!['sleep','overwhelm'].includes(m.key));const averages=ds=>ms.map(m=>{const vals=ds.map(d=>state.daily[d][m.key]).filter(Number.isFinite);return vals.length?`${(vals.reduce((a,b)=>a+b,0)/vals.length).toFixed(1)}${m.unit||'/10'} (n=${vals.length})`:'—';});const weeks=new Map();for(const d of [...days].reverse()){const w=dateAdd(start,Math.floor((Date.parse(d)-Date.parse(start))/86400000/7)*7);if(!weeks.has(w))weeks.set(w,[]);weeks.get(w).push(d);}
+ const sections=[];
+ if(selected.has('dailyAvg')||selected.has('weeklyAvg')||selected.has('charts'))sections.push(`<section><h3>Daily check-ins</h3><p>${days.length} days logged. Averages use available ratings; n is the observation count.</p>${selected.has('dailyAvg')?`<div class="metrics">${ms.map((m,i)=>`<div><strong>${averages(days)[i]}</strong>${m.label}</div>`).join('')}</div>`:''}${selected.has('weeklyAvg')&&days.length?`<div class="report-table"><table><caption>Weekly averages</caption><thead><tr><th scope="col">Dates</th><th scope="col">Days logged</th>${ms.map(m=>`<th scope="col">${m.label}</th>`).join('')}</tr></thead><tbody>${Array.from(weeks,([w,ds])=>`<tr><th scope="row">${displayDate(w,{month:'short',day:'numeric'})} – ${displayDate([dateAdd(w,6),end].sort()[0],{month:'short',day:'numeric'})}</th><td>${ds.length}</td>${averages(ds).map(v=>`<td>${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:''}${selected.has('charts')&&days.length?`<h4>Daily symptom ratings</h4>${reportChart(days,ms.filter(m=>m.key!=='sleep'),10)}${selected.has('optional')?`<h4>Sleep duration</h4>${reportChart(days,metrics.filter(m=>m.key==='sleep'),24)}`:''}`:''}${!days.length?'<p>No check-ins in this range.</p>':''}</section>`);
+ if(selected.has('phq')||selected.has('gad')||scores.length)sections.push(`<section><h3>Questionnaire scores</h3>${scores.length?`<div class="report-table"><table><thead><tr><th scope="col">Date</th><th scope="col">Questionnaire</th><th scope="col">Score</th><th scope="col">Difficulty</th></tr></thead><tbody>${scores.map(({group,day})=>{const e=state[group][day],score=total(e.answers);return `<tr><th scope="row">${displayDate(day)}</th><td>${forms[group].name}</td><td>${score} / ${forms[group].prompts.length*3} · ${severity(group,score)}</td><td>${difficulty[e.difficulty]||'—'}</td></tr>`;}).join('')}</tbody></table></div>`:'<p>No selected questionnaire scores in this range.</p>'}</section>`);
+ for(const g of reportGroups.slice(2)){const list=notes.filter(n=>g.types.some(([k])=>k===n.type));if(list.length)sections.push(`<section><h3>${escapeHtml(g.label)}</h3>${list.map(n=>`<div class="report-note"><strong>${displayDate(n.day)} · ${escapeHtml(n.label)}</strong><p class="entry-notes">${escapeHtml(n.text)}</p></div>`).join('')}</section>`);}
+ return `<article class="card report-preview" aria-labelledby="report-title"><h2 id="report-title">Stillpoint appointment summary</h2><p>${displayDate(start)} – ${displayDate(end)}</p>${sections.join('')||'<p>No information selected for this report.</p>'}</article>`;}
+function summary(){const {start,end}=reportRange;return intro('Appointment summary','Choose a reporting period and exactly what you want to share.')+`<div class="stack"><section class="card summary-controls"><form id="summary-range"><div class="summary-dates"><label class="field">From<input type="date" name="start" min="1900-01-01" max="${dateKey()}" value="${start}" required></label><label class="field">Through<input type="date" name="end" min="1900-01-01" max="${dateKey()}" value="${end}" required></label><button class="button secondary">Apply dates</button></div><div class="actions">${[7,14,30,90].map(n=>`<button type="button" class="text-button" data-report-days="${n}">Last ${n} days</button>`).join('')}</div><p class="notice support" id="summary-error" role="status"></p></form><h2>Information to include</h2><p class="hint">Select a category to include everything, or expand Customize to choose specific types and individual entries. Changing dates clears individual overrides; type choices remain. Outstanding discussion topics are not limited by date.</p><div class="actions"><button class="button secondary" data-report-action="all">Select all</button><button class="button secondary" data-report-action="none">Clear all</button><button class="text-button" data-report-action="defaults">Reset defaults</button></div><div id="report-options">${reportControls()}</div><div class="actions"><button class="button secondary" data-report-action="remember">Remember type choices</button><button class="button" id="print-report" type="button">Print / Save as PDF</button></div><p class="hint">Review the preview before sharing. Remember type choices saves your category and subtype choices, including sensitive types, but not individual selections. Printed and PDF reports are not encrypted.</p></section><div id="summary-preview">${reportContent()}</div></div>`;}
+
 function openPrint() {
   const range = document.querySelector('#summary-range');
   if (range.elements.start.value!==reportRange.start || range.elements.end.value!==reportRange.end) {
@@ -402,7 +385,7 @@ function applyReportDates(form) {
     return;
   }
   reportRange = {start,end};
-  selectedReportNotes.clear();
+  reportOverrides.clear();
   render(false,'print-report');
   announce('Summary updated.');
 }
@@ -428,15 +411,15 @@ function backupPage() {
     <p class="hint">Reminders appear on Home only, not as phone notifications.</p><button type="submit" class="button">Save preferences</button></form></section>
     <section class="card"><h2>Change passphrase</h2><p>Re-encrypt your current vault with a new passphrase. Older backups still require their original passphrase. Make a backup first.</p>
     <form id="change-pass-form">${passField('current','Current passphrase')}${passField('newpass','New passphrase (12 characters minimum)',true)}${passField('confirmnew','Confirm new passphrase',true)}<button type="submit" class="button">Change passphrase</button><p id="change-pass-error" class="notice support" role="alert"></p></form></section>
-    <section class="card"><h2>Download encrypted backup</h2><p>Includes your entries, significant events, drafts and privacy preferences. Keep the file outside your GitHub repository and remember the passphrase used when it was created.</p><p><strong>Last backup export:</strong> ${escapeHtml(backupDateLabel())}</p><p class="hint">This records when a download was initiated, not whether the file was saved successfully. Verify the downloaded file below.</p>
+    <section class="card"><h2>Download encrypted backup</h2><p>Includes your entries, significant events, discussion topics, drafts and privacy preferences. Keep the file outside your GitHub repository and remember the passphrase used when it was created.</p><p><strong>Last backup export:</strong> ${escapeHtml(backupDateLabel())}</p><p class="hint">This records when a download was initiated, not whether the file was saved successfully. Verify the downloaded file below.</p>
     <button type="button" class="button" id="download-backup" ${storageError?'disabled':''}>Download backup</button></section>
     <section class="card"><h2>Verify or restore backup</h2><p>Choose a backup to check its integrity and preview its records. Verification does not change your vault. Restoring adds missing records only; matching entries and current privacy settings are kept.</p>
     <label class="field"><span>Select a Stillpoint JSON backup</span><input type="file" id="backup-file" accept=".json,application/json"></label>
     ${pendingEncrypted?`<form id="backup-unlock-form">${passField('backupPass','Original backup passphrase')}<div class="actions"><button type="submit" class="button">Verify backup</button><button type="button" class="button secondary" id="cancel-restore">Cancel</button></div></form>`:''}
     <p class="notice support" id="backup-error" role="status">${escapeHtml(backupMessage)}</p>
-    ${counts?`<div class="notice" id="restore-preview" tabindex="-1"><strong>Backup verified</strong><p>${counts.added} missing entries · ${counts.kept} matching entries will be kept.</p><div class="metrics">${groups.map(g=>`<div><strong>${Object.keys(pendingBackup[g]).length}</strong>${({daily:'Daily check-ins',phq:'PHQ-9',gad:'GAD-7',reflections:'Reflections',drafts:'Drafts',behaviour:'Behaviour logs',events:'Significant events'})[g]}</div>`).join('')}</div>
+    ${counts?`<div class="notice" id="restore-preview" tabindex="-1"><strong>Backup verified</strong><p>${counts.added} missing entries · ${counts.kept} matching entries will be kept.</p><div class="metrics">${groups.map(g=>`<div><strong>${Object.keys(pendingBackup[g]).length}</strong>${({daily:'Daily check-ins',phq:'PHQ-9',gad:'GAD-7',reflections:'Reflections',drafts:'Drafts',behaviour:'Behaviour logs',events:'Significant events',topics:'Discussion topics'})[g]}</div>`).join('')}</div>
     <div class="actions"><button type="button" class="button" id="restore-backup" ${!counts.added||storageError?'disabled':''}>Restore missing entries</button><button type="button" class="button secondary" id="cancel-restore">Done / cancel</button></div></div>`:''}
-    </section><section class="card"><h2>Export data</h2><p>CSV files are not encrypted. Only export information you want to share or analyze.</p><div class="actions"><button class="button secondary" data-export="daily">Daily check-ins CSV</button><button class="button secondary" data-export="scores">Questionnaire scores CSV</button><button class="button secondary" data-export="events">Events CSV</button><button class="button secondary" data-tool-action="export">Reflections and behaviour CSV</button></div></section><section class="card"><h2>About Stillpoint</h2><p>Version 2.4 · Monitoring and insights</p><p>Stillpoint stores your encrypted data on this device. It is a self-help companion, not a replacement for professional care. Clearing site data removes your vault. Keep encrypted backups outside your GitHub repository.</p><p class="hint">To install on your device, open your browser menu and choose Install app or Add to Home screen if available.</p></section></div>`;
+    </section><section class="card"><h2>Export data</h2><p>CSV files are not encrypted. Only export information you want to share or analyze.</p><div class="actions"><button class="button secondary" data-export="daily">Daily check-ins CSV</button><button class="button secondary" data-export="scores">Questionnaire scores CSV</button><button class="button secondary" data-export="events">Events CSV</button><button class="button secondary" data-tool-action="export-reflections">Reflections CSV</button><button class="button secondary" data-tool-action="export-behaviour">Behaviour CSV</button></div></section><section class="card"><h2>About Stillpoint</h2><p>Version 2.5 · Reflection and therapy preparation</p><p>Stillpoint stores your encrypted data on this device. It is a self-help companion, not a replacement for professional care. Clearing site data removes your vault. Keep encrypted backups outside your GitHub repository.</p><p class="hint">To install on your device, open your browser menu and choose Install app or Add to Home screen if available.</p></section></div>`;
 }
 async function makeBackup() {
   if(!unlocked||busy||storageError)return announce('Please wait or unlock your vault before exporting.');
@@ -504,7 +487,7 @@ function verifiedBackup(backup) {
       assert(validId(id) && object(r));
       if(group==='reflections') {
         assert(typeof r.createdAt==='string' && Number.isFinite(Date.parse(r.createdAt)));
-        entries[group][id]={tool:r.tool,createdAt:new Date(r.createdAt).toISOString(),answers:answersFor(r.tool,r.answers)};
+        entries[group][id]={tool:r.tool,createdAt:new Date(r.createdAt).toISOString(),answers:answersFor(r.tool,r.answers)};if(r.modifiedAt!==undefined){assert(typeof r.modifiedAt==='string'&&Number.isFinite(Date.parse(r.modifiedAt)));entries[group][id].modifiedAt=new Date(r.modifiedAt).toISOString();}
       } else if(group==='drafts') {
         assert(Object.hasOwn(tools,id) && Number.isInteger(r.step) && r.step>=0 && r.step<tools[id].steps.length);
         entries[group][id]={step:r.step,answers:answersFor(id,r.answers)};
@@ -518,9 +501,11 @@ function verifiedBackup(backup) {
   }
   entries.events={};
   if(backup.entries.events!==undefined){assert(object(backup.entries.events));for(const [id,e] of Object.entries(backup.entries.events)){assert(validId(id)&&object(e)&&validDate(e.day)&&eventCategories.includes(e.category)&&typeof e.title==='string'&&e.title.trim().length>0&&e.title.length<=120&&typeof e.notes==='string'&&e.notes.length<=3000);entries.events[id]={day:e.day,category:e.category,title:e.title,notes:e.notes};}}
+  entries.topics={};
+  if(backup.entries.topics!==undefined){assert(object(backup.entries.topics));for(const [id,t] of Object.entries(backup.entries.topics)){assert(validId(id)&&object(t)&&typeof t.text==='string'&&t.text.trim().length>0&&t.text.length<=3000&&typeof t.createdAt==='string'&&Number.isFinite(Date.parse(t.createdAt))&&(t.discussedAt===null||typeof t.discussedAt==='string'&&Number.isFinite(Date.parse(t.discussedAt))));entries.topics[id]={text:t.text,createdAt:new Date(t.createdAt).toISOString(),discussedAt:t.discussedAt===null?null:new Date(t.discussedAt).toISOString()};}}
   entries.privacy=defaultPrivacy();
   const pref=backup.entries.privacy;
-  if(object(pref)){if([0,1,5,10,15,30].includes(pref.idleMinutes))entries.privacy.idleMinutes=pref.idleMinutes;if(typeof pref.backgroundLock==='boolean')entries.privacy.backgroundLock=pref.backgroundLock;if([0,7,14,30,60,90].includes(pref.backupDays))entries.privacy.backupDays=pref.backupDays;if(typeof pref.lastBackup==='string'&&Number.isFinite(Date.parse(pref.lastBackup)))entries.privacy.lastBackup=pref.lastBackup;}
+  if(object(pref)){if([0,1,5,10,15,30].includes(pref.idleMinutes))entries.privacy.idleMinutes=pref.idleMinutes;if(typeof pref.backgroundLock==='boolean')entries.privacy.backgroundLock=pref.backgroundLock;if([0,7,14,30,60,90].includes(pref.backupDays))entries.privacy.backupDays=pref.backupDays;if(typeof pref.lastBackup==='string'&&Number.isFinite(Date.parse(pref.lastBackup)))entries.privacy.lastBackup=pref.lastBackup;if(Array.isArray(pref.reportTypes)&&pref.reportTypes.every(t=>reportTypeKeys.includes(t)))entries.privacy.reportTypes=[...new Set(pref.reportTypes)];}
   return entries;
 }
 function backupActive(read){return unlocked&&read===backupRead&&route().page==='backup';}
@@ -559,7 +544,7 @@ function route() {
 }
 function sectionNav(section,page) {
   if(section==='monitor'&&page!=='monitor')return `<div class="section-nav" aria-label="Monitor pages"><a href="#monitor" class="text-button">← Monitor</a><a href="#checkin" ${page==='checkin'?'aria-current="page"':''}>Daily check-in</a><a href="#questionnaires" ${['questionnaires','results'].includes(page)?'aria-current="page"':''}>Questionnaires</a><a href="#events" ${page==='events'?'aria-current="page"':''}>Events</a></div>`;
-  if(section==='reflect'&&page!=='reflect')return `<div class="section-nav" aria-label="Reflect pages"><a href="#reflect" class="text-button">← Reflect</a>${[['trends','Trends'],['history','History'],['respond/history','Reflections'],['summary','Summary']].map(([href,label])=>`<a href="#${href}" ${location.hash==='#'+href?'aria-current="page"':''}>${label}</a>`).join('')}</div>`;
+  if(section==='reflect'&&page!=='reflect')return `<div class="section-nav" aria-label="Reflect pages"><a href="#reflect" class="text-button">← Reflect</a>${[['trends','Trends'],['history','History'],['respond/history','Reflections'],['summary','Summary'],['discussion','Discussion']].map(([href,label])=>`<a href="#${href}" ${location.hash==='#'+href?'aria-current="page"':''}>${label}</a>`).join('')}</div>`;
   return '';
 }
 function render(navigate = false, focusId = '') {
@@ -567,17 +552,18 @@ function render(navigate = false, focusId = '') {
   const {page,group,day} = route();
   document.querySelector('#today').innerHTML = icon('calendar')+displayDate(dateKey(),{weekday:'long',month:'long',day:'numeric'});
   document.querySelector('#crumb').textContent = titles[page];
-  const section = ['checkin','questionnaires','monitor','results','events'].includes(page)?'monitor':page==='reflect'||page==='trends'||page==='history'||page==='summary'||(page==='respond'&&location.hash==='#respond/history')?'reflect':page==='backup'?'settings':page;
+  const section = ['checkin','questionnaires','monitor','results','events'].includes(page)?'monitor':page==='reflect'||page==='trends'||page==='history'||page==='summary'||page==='discussion'||page==='reflection-edit'||(page==='respond'&&location.hash==='#respond/history')?'reflect':page==='backup'?'settings':page;
   for (const link of document.querySelectorAll('#primary-nav a')) {
     if (link.hash==='#'+section) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
   }
-  const pages = {overview,monitor,reflect,checkin:()=>daily(day),questionnaires:()=>group?assessment(group,day):questionnaires(),trends,history:historyPage,summary,backup:backupPage,respond,events:eventsPage,results:()=>questionnaireResult(group,day)};
+  const pages = {overview,monitor,reflect,checkin:()=>daily(day),questionnaires:()=>group?assessment(group,day):questionnaires(),trends,history:historyPage,summary,discussion:discussionPage,'reflection-edit':reflectionEdit,backup:backupPage,respond,events:eventsPage,results:()=>questionnaireResult(group,day)};
   screen.innerHTML = (storageError?'<p class="notice support" role="alert">Saved entries could not be read. Check that this browser allows site storage, then reload.</p>':'') + sectionNav(section,page) + pages[page]();
   document.body.classList.toggle('exercise-focus',page==='respond'&&!!exercise&&exercise.focus);
   updateExerciseWidgets();
   const behaviourForm=document.getElementById('behaviour-form');if(behaviourForm)loadBehaviour(behaviourForm,behaviourForm.elements.day.value);
   updateAssessment();
+  syncReportControls();
   if (navigate) {
     window.scrollTo(0,0);
     screen.querySelector('h1')?.focus({preventScroll:true});
@@ -602,10 +588,12 @@ screen.addEventListener('change', event => {
   const input = event.target;
   if (input.id==='backup-file') {
     readBackup(input.files[0]);
-  } else if (input.hasAttribute('data-report-note')) {
-    if (input.checked) selectedReportNotes.add(input.value);
-    else selectedReportNotes.delete(input.value);
-    document.querySelector('#summary-preview').innerHTML = reportContent();
+  } else if(input.matches('[data-report-note],[data-report-type],[data-report-group]')){
+    const notes=reportNotes(reportRows(reportRange.start,reportRange.end));
+    if(input.hasAttribute('data-report-note'))reportOverrides.set(input.value,input.checked);
+    else if(input.dataset.reportType)setReportType(input.dataset.reportType,input.checked,notes);
+    else for(const [k] of reportGroups[Number(input.dataset.reportGroup)].types)setReportType(k,input.checked,notes);
+    updateReport();
   } else if(input.id==='trend-mode'||input.id==='show-events'){if(input.id==='trend-mode')trendMode=input.value;else showEvents=input.checked;render(false,input.id);
   } else if(input.form?.id==='behaviour-form'&&input.name==='day'&&input.checkValidity()){const form=input.form,prior=form.dataset.loadedDay;if(form.dataset.edited==='true'&&prior!==input.value&&!confirm('Switch dates and discard unsaved log changes?')){input.value=prior;return;}loadBehaviour(form,input.value);
   } else if (input.name==='date'  && input.checkValidity()) {
@@ -629,6 +617,7 @@ screen.addEventListener('change', event => {
 screen.addEventListener('input', event => {
   if(event.target.form?.id==='tool-form'){captureExercise(event.target.form);return;}
   if(event.target.form?.id==='behaviour-form'&&event.target.name!=='day')event.target.form.dataset.edited='true';
+  if(['reflection-edit-form','topic-form'].includes(event.target.form?.id))event.target.form.dataset.edited='true';
   if(event.target.form?.id==='event-form')event.target.form.dataset.edited='true';
   if(event.target.form?.id==='privacy-form')event.target.form.dataset.edited='true';
   if (event.target.form?.dataset.group && event.target.name!=='date') event.target.form.dataset.edited = 'true';
@@ -636,6 +625,10 @@ screen.addEventListener('input', event => {
 screen.addEventListener('click', async event => {
   const button = event.target.closest('button');
   if (!button) return;
+  if(button.dataset.reportDays){const n=Number(button.dataset.reportDays);reportRange={start:dateAdd(dateKey(),1-n),end:dateKey()};reportOverrides.clear();render(false);return;}
+  if(button.dataset.reportAction){const a=button.dataset.reportAction;if(a==='remember'){const next=structuredClone(state);next.privacy.reportTypes=[...typesSelected()];if(await commit(next))announce('Report type choices saved. Individual overrides are not saved.');}else{reportTypes=new Set(a==='all'?reportTypeKeys:a==='defaults'?reportDefaults:[]);reportOverrides.clear();updateReport();}return;}
+  if(button.dataset.history){const a=button.dataset.history;if(a==='clear'){historyFilter={q:'',type:'all',start:'',end:'',page:1};render();}else{historyFilter.page+=a==='next'?1:-1;refreshHistory();document.getElementById('history-results')?.scrollIntoView({block:'start'});}return;}
+  if(button.dataset.topicAction)return topicAction(button);
   if(button.dataset.showPass){const input=document.getElementById(button.dataset.showPass);if(input){const visible=input.type==='password';input.type=visible?'text':'password';button.textContent=visible?'Hide':'Show';button.setAttribute('aria-pressed',String(visible));}return;}
   if(button.dataset.exerciseAction)return exerciseAction(button);
   if(button.dataset.toolAction)return toolAction(button);
@@ -661,7 +654,7 @@ screen.addEventListener('click', async event => {
   if (remove && confirm('Delete this saved entry?')) {
     const [group,day] = remove.split('/');
     if (!await persist(group,day,null)) return;
-    if(group==='events')window.history.replaceState(null,'','#events');
+    if(group==='events'&&route().page==='events')window.history.replaceState(null,'','#events');
     render();
     screen.querySelector('h1')?.focus();
     announce('Entry deleted.');
@@ -670,6 +663,9 @@ screen.addEventListener('click', async event => {
 screen.addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.target;
+  if(form.id==='history-filter')return applyHistory(form);
+  if(form.id==='reflection-edit-form')return saveReflectionEdit(form);
+  if(form.id==='topic-form')return saveTopic(form);
   if(form.id==='vault-form')return unlock(form);
   if(form.id==='privacy-form')return savePrivacy(form);
   if(form.id==='change-pass-form')return changePassphrase(form);
@@ -724,7 +720,7 @@ function lockVault(external=false,automatic=false,message='') {
   if(!unlocked)return;
   if(!external && busy){announce('A save is in progress. Please try again.');return;}
   if(!external && !automatic && screen.querySelector('form[data-edited="true"]') && !confirm('Lock and discard unsaved changes?'))return;
-  clearTimeout(idleTimer);clearExercise();completion=null;document.body.classList.remove('exercise-focus');unlocked=false;secret=null;salt=null;vaultSnapshot=null;pendingBackup=null;pendingEncrypted=null;backupMessage='';backupRead++;selectedReportNotes.clear();reportRange={start:dateAdd(dateKey(),-29),end:dateKey()};
+  clearTimeout(idleTimer);clearExercise();completion=null;document.body.classList.remove('exercise-focus');unlocked=false;secret=null;salt=null;vaultSnapshot=null;pendingBackup=null;pendingEncrypted=null;backupMessage='';backupRead++;reportTypes=null;reportOverrides.clear();historyFilter={q:'',type:'all',start:'',end:'',page:1};reportRange={start:dateAdd(dateKey(),-29),end:dateKey()};
   for(const group of groups)state[group]={};state.privacy=defaultPrivacy();
   clearTimeout(announcementTimeout);document.querySelector('#announcement').textContent='';
   gate(external?'Vault changed in another tab. Unlock again to see the latest data.':message);screen.querySelector('input[name=pass]')?.focus();
@@ -810,8 +806,16 @@ function respond(){if(location.hash==='#respond/history')return intro('Reflectio
 async function toolSubmit(form,button){const x=exercise;if(!x||exerciseTransition||autoLocking)return;captureExercise(form);const a=button?.value||'next';exerciseTransition=true;try{if(a==='review'){x.data.review=true;x.returnReview=false;}else{x.data.step=Math.max(0,Math.min(tools[x.id].steps.length-1,x.data.step+(a==='back'?-1:1)));delete x.data.review;}dirtyExercise();await flushExercise();if(exercise!==x||!unlocked)return;render(true);}finally{exerciseTransition=false;}}
 async function exerciseAction(b){const a=b.dataset.exerciseAction;if(a==='done'){completion=null;window.history.replaceState(null,'','#respond');render(true);return;}const x=exercise;if(!x||exerciseTransition||autoLocking)return;captureExercise(document.getElementById('tool-form'));if(a==='exit'){if(await leaveExercise()){window.history.replaceState(null,'','#respond/'+x.id);render(true);}return;}exerciseTransition=true;try{if(a==='retry'){await flushExercise();return;}if(a==='focus'){x.focus=!x.focus;document.body.classList.toggle('exercise-focus',x.focus);b.textContent=x.focus?'Show navigation':'Focus mode';b.setAttribute('aria-pressed',String(x.focus));return;}if(a==='edit'){x.data.step=Number(b.dataset.step);delete x.data.review;x.returnReview=true;dirtyExercise();await flushExercise();if(exercise===x&&unlocked)render(true);return;}if(a.startsWith('timer-')){const t=x.data.timer;if(a==='timer-start'){const n=Number(b.dataset.minutes);if(![5,10,15].includes(n))return;x.data.timer={minutes:n,remaining:n*60000,endAt:Date.now()+n*60000};}else if(a==='timer-pause'&&t){t.remaining=timerRemaining(t);t.endAt=null;}else if(a==='timer-resume'&&t){t.endAt=Date.now()+timerRemaining(t);}else if(a==='timer-reset')delete x.data.timer;else return;dirtyExercise();render(false);document.querySelector('.timer-actions button')?.focus({preventScroll:true});await flushExercise();return;}if(a!=='save'&&a!=='finish')return;if(a==='save'&&!hasAnswers(x.data.answers)){announce('No responses entered. You can finish without saving or edit your reflection.');return;}if(a==='finish'&&x.mode==='draft'&&!confirm('Finish without saving and remove this exercise draft?'))return;if(saveFlight)await saveFlight;if(exercise!==x||!unlocked)return;clearTimeout(saveDelay);const next=structuredClone(state);if(a==='save')next.reflections[crypto.randomUUID()]={tool:x.id,createdAt:new Date().toISOString(),answers:structuredClone(x.data.answers)};if(x.mode==='draft')delete next.drafts[x.id];if(a==='save'||(x.mode==='draft'&&state.drafts[x.id])){if(!await commit(next))return;}if(exercise!==x||!unlocked)return;completion={id:x.id,saved:a==='save',before:String(x.data.answers.before??''),after:String(x.data.answers.after??'')};clearExercise();render(true);}finally{exerciseTransition=false;}}
 
-function reflectionHistory(){const rows=Object.entries(state.reflections).sort((a,b)=>String(b[1].createdAt).localeCompare(String(a[1].createdAt)));const pairs=rows.filter(([,r])=>r.tool==='urge'&&r.answers&&r.answers.before!==''&&r.answers.after!==''&&r.answers.before!=null&&r.answers.after!=null);const avg=k=>pairs.length?(pairs.reduce((n,[,r])=>n+Number(r.answers[k]),0)/pairs.length).toFixed(1):'—';return `<section class="card"><h2>Reflection history</h2><p>Urge intensity averages (paired ratings, ${pairs.length} exercises): ${avg('before')} before · ${avg('after')} after.</p><button class="button secondary" data-tool-action="export">Export reflections and behaviour CSV</button>${rows.length?'':'<p class="empty-state">No saved reflections yet.</p>'}${rows.map(([id,r])=>`<details class="reflection-entry"><summary>${escapeHtml(tools[r.tool]?.title||'Reflection')} · ${escapeHtml(displayDate(reflectionDay(r)))}</summary>${Object.entries(r.answers||{}).filter(([,v])=>v!==''&&v!=null).map(([k,v])=>`<p class="entry-notes"><strong>${escapeHtml(answerLabel(r.tool,k))}</strong><br>${escapeHtml(v)}</p>`).join('')}<button class="button secondary" data-tool-action="delete" data-id="${escapeHtml(id)}">Delete</button></details>`).join('')}<h3 class="section-heading">Behaviour logs</h3>${Object.keys(state.behaviour).length?'':'<p>No behaviour logs yet.</p>'}${Object.entries(state.behaviour).sort().reverse().map(([day,r])=>`<p class="entry-notes">${escapeHtml(displayDate(day))} · ${escapeHtml(r.count)} · ${escapeHtml(r.notes)} <button class="text-button" data-tool-action="delete-behaviour" data-id="${escapeHtml(day)}">Delete</button></p>`).join('')}</section>`;}
-async function toolAction(b){const id=b.dataset.id,a=b.dataset.toolAction;if(exerciseTransition||busy)return;if((a==='start'||a==='session')&&Object.hasOwn(tools,id)){if(screen.querySelector('form[data-edited="true"]')&&!confirm('Discard unsaved behaviour log changes?'))return;beginExercise(id,a==='session'?'session':'draft');}else if(a==='discard-draft'&&Object.hasOwn(tools,id)&&confirm('Delete this unfinished draft?')&&(!screen.querySelector('form[data-edited="true"]')||confirm('Discard unsaved behaviour log changes?'))){if(await persist('drafts',id,null))render();}else if(a==='delete'&&confirm('Delete this reflection?')){if(await persist('reflections',id,null))render();}else if(a==='delete-behaviour'&&confirm('Delete this log?')){if(await persist('behaviour',id,null))render();}else if(a==='export'&&confirm('CSV files are unencrypted. Continue?')){const rows=[['Date','Tool','Field','Value'],...Object.values(state.reflections).flatMap(r=>Object.entries(r.answers).map(([k,v])=>[r.createdAt,r.tool,k,v])),...Object.entries(state.behaviour).flatMap(([day,r])=>Object.entries(r).map(([k,v])=>[day,'behaviour',k,v]))];downloadFile(rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv','stillpoint-reflections.csv');}}
+function reflectionEntry(id,r){return `<details class="reflection-entry"><summary>${escapeHtml(tools[r.tool]?.title||'Reflection')} · ${escapeHtml(new Date(r.createdAt).toLocaleString())}</summary>${r.modifiedAt?`<p class="hint">Edited ${escapeHtml(new Date(r.modifiedAt).toLocaleString())}</p>`:''}${Object.entries(r.answers||{}).filter(([,v])=>v!==''&&v!=null).map(([k,v])=>`<p class="entry-notes"><strong>${escapeHtml(answerLabel(r.tool,k))}</strong><br>${escapeHtml(v)}</p>`).join('')}<div class="actions"><a class="button secondary" href="#reflection-edit/${escapeHtml(id)}">Edit</a><button class="button secondary" data-tool-action="copy" data-id="${escapeHtml(id)}">Copy</button><button class="text-button danger" data-tool-action="delete" data-id="${escapeHtml(id)}">Delete</button></div></details>`;}
+function reflectionHistory(){const pairs=Object.values(state.reflections).filter(r=>r.tool==='urge'&&r.answers?.before!=null&&r.answers?.after!=null&&r.answers.before!==''&&r.answers.after!=='');const avg=k=>pairs.length?(pairs.reduce((n,r)=>n+Number(r.answers[k]),0)/pairs.length).toFixed(1):'—';return `<section class="card reflection-paired"><h2>Urge intensity</h2><p class="hint">All saved urge reflections with both ratings (${pairs.length}): ${avg('before')} before · ${avg('after')} after. Changes do not measure success or failure.</p></section>`+historyControls(true);}
+function reflectionEdit(){const id=location.hash.split('/')[1],r=state.reflections[id];if(!Object.hasOwn(state.reflections,id)||!r)return intro('Edit reflection','Reflection not found.')+'<a href="#respond/history">Return to history</a>';const a=r.answers,t=tools[r.tool];return intro('Edit reflection',t.title)+`<section class="card form-card"><p>Original date: ${escapeHtml(new Date(r.createdAt).toLocaleString())}. Changes do not affect any unfinished draft.</p><form id="reflection-edit-form" data-id="${escapeHtml(id)}">${rating('before','Intensity before',a.before)}${t.steps.map(st=>`<h3 class="section-heading">${escapeHtml(st.name)}</h3>${st.fields.map(([k,q])=>fieldMarkup(r.tool,k,q,a[k])).join('')}`).join('')}${rating('after','Intensity after',a.after)}<div class="actions"><button class="button">Save changes</button><a class="button secondary" href="#respond/history">Cancel</a></div></form></section>`;}
+async function saveReflectionEdit(form){const id=form.dataset.id,r=state.reflections[id];if(!r)return;const answers={...r.answers,...Object.fromEntries(new FormData(form))};if(!hasAnswers(answers))return announce('Enter a response before saving.');if(await persist('reflections',id,{...r,answers,modifiedAt:new Date().toISOString()})){form.dataset.edited='false';location.hash='#respond/history';announce('Reflection updated.');}}
+async function copyReflection(id){const r=state.reflections[id];if(!r||!confirm('Copy this private reflection to your device clipboard? Other apps may be able to access it.'))return;const text=tools[r.tool].title+'\n'+new Date(r.createdAt).toLocaleString()+'\n\n'+reflectionText(r);try{await navigator.clipboard.writeText(text);announce('Reflection copied.');}catch{const t=document.createElement('textarea');t.value=text;t.readOnly=true;t.className='field';t.setAttribute('aria-label','Reflection text to copy manually');const entry=[...screen.querySelectorAll('[data-tool-action="copy"]')].find(b=>b.dataset.id===id)?.closest('details');if(entry){entry.append(t);t.focus();t.select();announce('Clipboard unavailable. Select and copy the displayed text manually.');}}}
+function discussionPage(){const id=location.hash.split('/')[1],r=Object.hasOwn(state.topics,id)?state.topics[id]:null;const list=(closed)=>Object.entries(state.topics).filter(([,t])=>!!t.discussedAt===closed).sort((a,b)=>(b[1].discussedAt||b[1].createdAt).localeCompare(a[1].discussedAt||a[1].createdAt)).map(([k,t])=>`<article class="history-item"><p class="entry-notes">${escapeHtml(t.text)}</p><p class="hint">${closed?'Discussed '+displayDate(dateKey(new Date(t.discussedAt))):'Added '+displayDate(dateKey(new Date(t.createdAt)))}</p><div class="actions"><button class="button secondary" data-topic-action="toggle" data-id="${escapeHtml(k)}">${closed?'Mark outstanding':'Mark discussed'}</button><a class="text-button" href="#discussion/${escapeHtml(k)}">Edit</a><button class="text-button danger" data-topic-action="delete" data-id="${escapeHtml(k)}">Delete</button></div></article>`).join('');return intro('Discussion list','Keep track of topics you want to bring to your next appointment.')+`<div class="stack"><section class="card"><h2>${r?'Edit topic':'Add a topic'}</h2><form id="topic-form" data-id="${r?escapeHtml(id):''}"><label class="field">Topic<textarea name="text" maxlength="3000" required rows="3">${escapeHtml(r?.text||'')}</textarea></label><div class="actions"><button class="button">${r?'Save changes':'Add topic'}</button>${r?'<a class="button secondary" href="#discussion">Cancel</a>':''}</div></form></section><section class="card"><h2>Outstanding</h2>${list(false)||'<p>No outstanding topics.</p>'}</section><section class="card"><h2>Previously discussed</h2>${list(true)||'<p>No discussed topics.</p>'}</section><section class="card"><a class="button secondary" href="#summary">Build appointment summary</a></section></div>`;}
+async function saveTopic(form){const text=form.elements.text.value.trim(),id=form.dataset.id||crypto.randomUUID(),r=state.topics[id];if(!text||text.length>3000)return announce('Enter a topic up to 3000 characters.');if(await persist('topics',id,{text,createdAt:r?.createdAt||new Date().toISOString(),discussedAt:r?.discussedAt||null})){form.dataset.edited='false';window.history.replaceState(null,'','#discussion');render();announce('Topic saved.');}}
+async function topicAction(b){const id=b.dataset.id,r=state.topics[id];if(!r||busy)return;if(screen.querySelector('form[data-edited="true"]')&&!confirm('Discard unsaved topic changes?'))return;const a=b.dataset.topicAction;if(a==='delete'&&!confirm('Delete this discussion topic?'))return;if(await persist('topics',id,a==='delete'?null:{...r,discussedAt:r.discussedAt?null:new Date().toISOString()})){window.history.replaceState(null,'','#discussion');render();announce(a==='delete'?'Topic deleted.':'Topic updated.');}}
+
+async function toolAction(b){const id=b.dataset.id,a=b.dataset.toolAction;if(exerciseTransition||busy)return;if(a==='copy')return copyReflection(id);if(a==='export-reflections'||a==='export-behaviour'){if(!confirm('CSV files are unencrypted. Continue?'))return;const rows=a==='export-reflections'?[['ID','Created at','Modified at','Tool','Field','Value'],...Object.entries(state.reflections).flatMap(([id,r])=>Object.entries(r.answers).map(([k,v])=>[id,r.createdAt,r.modifiedAt||'',r.tool,k,v]))]:[['Date','Count','Notes'],...Object.entries(state.behaviour).map(([d,r])=>[d,r.count,r.notes])];downloadFile(rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv','stillpoint-'+(a==='export-reflections'?'reflections':'behaviour')+'.csv');return;}if((a==='start'||a==='session')&&Object.hasOwn(tools,id)){if(screen.querySelector('form[data-edited="true"]')&&!confirm('Discard unsaved behaviour log changes?'))return;beginExercise(id,a==='session'?'session':'draft');}else if(a==='discard-draft'&&Object.hasOwn(tools,id)&&confirm('Delete this unfinished draft?')&&(!screen.querySelector('form[data-edited="true"]')||confirm('Discard unsaved behaviour log changes?'))){if(await persist('drafts',id,null))render();}else if(a==='delete'&&confirm('Delete this reflection?')){if(await persist('reflections',id,null))render();}else if(a==='delete-behaviour'&&confirm('Delete this log?')){if(await persist('behaviour',id,null))render();}else if(a==='export'&&confirm('CSV files are unencrypted. Continue?')){const rows=[['Date','Tool','Field','Value'],...Object.values(state.reflections).flatMap(r=>Object.entries(r.answers).map(([k,v])=>[r.createdAt,r.tool,k,v])),...Object.entries(state.behaviour).flatMap(([day,r])=>Object.entries(r).map(([k,v])=>[day,'behaviour',k,v]))];downloadFile(rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv','stillpoint-reflections.csv');}}
 function loadBehaviour(form,day){const e=state.behaviour[day];form.elements.day.value=day;form.elements.count.value=e?.count??'';form.elements.notes.value=e?.notes??'';form.dataset.loadedDay=day;form.dataset.edited='false';form.querySelector('button[type=submit],button').textContent=e?'Update daily log':'Save daily log';}
 async function saveBehaviour(form){const d=new FormData(form),day=d.get('day');if(!validDay(day)||!Number.isSafeInteger(Number(d.get('count')))||Number(d.get('count'))<0){announce('Choose a valid date and nonnegative whole number.');return;}if(state.behaviour[day]&&!confirm('Replace the existing log for this day?'))return;if(await persist('behaviour',day,{count:Number(d.get('count')),notes:d.get('notes')})){form.dataset.edited='false';render();const updated=document.getElementById('behaviour-form');if(updated)loadBehaviour(updated,day);announce('Behaviour log saved.');}}
 

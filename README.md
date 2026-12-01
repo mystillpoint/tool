@@ -1,4 +1,4 @@
-# Stillpoint 2.4
+# Stillpoint 2.5
 
 Stillpoint is a static, browser-local tracker for depression, anxiety, daily functioning, sleep, and overwhelm. It also includes guided 4 Steps + 1, CBT thought records and DBT emotion regulation exercises, optional behaviour logs, and reflection history. It includes daily notes, motivation examples, PHQ-9 and GAD-7 questionnaires, seven-day rolling averages, and downloadable CSV histories.
 
@@ -108,3 +108,17 @@ Chromium (inline HTML/CSS/JS, synthetic data and simulated storage commits; the 
 ### v2.4 validation
 
 JavaScript syntax checks; Chromium interaction tests with simulated storage and synthetic records (event create/edit, chart modes, gaps and date range, PHQ-9 progress and result, behaviour log prefill/update, opt-in report events, all 18 exercise stages and review/finish with no Skip button); 44 page/viewport checks at 320/390/768/1440 px without horizontal overflow or page errors. Separate Node Web Crypto tests unlocked a v2.3 encrypted fixture without writing, preserved original groups and preferences, saved and reopened encrypted events, validated event backup data and duplicate counts, rejected an invalid event category, and checked questionnaire score boundaries. Not tested: physical device, real-origin browser storage, full interactive backup download/restore, live deployment or offline service worker update. No security audit or clinical validation. Back up before updating.
+
+## 2.5 — Reflection and therapy preparation
+
+- **Reflect → Appointment summary:** choose a date range, select whole categories with one checkbox, expand to refine subtypes or individual records, and review the live printable preview. Individual choices apply to notes, events, questionnaire results, therapeutic reflections, behaviour logs and discussion topics. Aggregates and charts are selected as sections. Changing dates clears individual overrides but keeps type choices. Select all includes private content; review before exporting. Default selections include symptom summaries, questionnaires and outstanding discussion topics; daily notes, events, reflections and behaviour logs are excluded until selected. Outstanding topics are included across dates when selected; previously discussed topics use their discussion date.
+- Remember type choices explicitly to retain them in the encrypted vault; individual overrides are not saved. Restoring a backup merges missing records and keeps current preferences. Print/PDF and CSV files are unencrypted.
+- **Reflect → History:** search locally, filter by type and optional date range, and view results in pages of 20. Dedicated reflection history retains paired urge-intensity averages. Edit saved reflections without changing the original timestamp or unfinished drafts; copying requires confirmation, with manual text selection if clipboard access fails.
+- **Reflect → Discussion list:** add, edit, delete, mark discussed or reopen topics. Topics are included in encrypted backup verification and merge restoration.
+- Settings offers separate reflection and behaviour CSV exports. Reflections retain stable IDs, creation timestamps and optional modification timestamps.
+- The vault key, encryption envelope and prior record groups are unchanged. The new optional `topics` group and `privacy.reportTypes` preference default safely when an older vault opens; `modifiedAt` is optional. Older releases may drop these new fields on save. Back up before updating and avoid downgrading. Addiction Urge Response migration remains excluded. Service worker cache v9.
+- Fixed notification overlays intercepting button taps. The previous three therapeutic exercises are unchanged.
+
+### v2.5 validation
+
+Chromium with synthetic data and simulated storage: category and subtype selection, individual overrides, range changes, report preference saving, select all/none, print visibility, history search/filter/pagination, reflection edits and draft preservation, simulated clipboard copying, topic creation/edit/status and report inclusion; 48 layout checks from 320 to 1440 px with no page errors. Actual Web Crypto test: unlock of encrypted v2.4 fixture without rewriting, preservation of seven previous record groups and privacy preferences, encrypted new topic/edit/preference save and reopen, backup verification, duplicate counting and invalid topic rejection. Physical Android operation, real clipboard integration, actual print/PDF output and live installed PWA update/offline caching remain unverified.
