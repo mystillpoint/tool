@@ -2,7 +2,7 @@
 
 const scope = self.registration.scope;
 const cachePrefix = 'stillpoint-shell:' + scope;
-const cacheName = cachePrefix + ':v9';
+const cacheName = cachePrefix + ':v10';
 const shellPaths = [
   'index.html', 'style.css', 'app.js', 'pwa.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
@@ -43,4 +43,12 @@ self.addEventListener('fetch', event => {
     const cache = await caches.open(cacheName);
     return (await cache.match(cachedUrl)) || fetch(event.request);
   })());
+});
+
+// Explicit, user-requested activation; no forced reload of open clients.
+self.addEventListener('message', event => {
+  if(event.data?.type==='ACTIVATE_UPDATE'){event.waitUntil(self.skipWaiting());return;}
+  if(event.data?.type==='CHECK_SHELL'&&event.ports[0]){
+    event.waitUntil((async()=>{let ready=false;try{const cache=await caches.open(cacheName);ready=(await Promise.all([...shellUrls].map(url=>cache.match(url)))).every(Boolean);}catch{}event.ports[0].postMessage({type:'SHELL_STATUS',ready});})());
+  }
 });

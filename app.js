@@ -78,9 +78,9 @@ function backupDateLabel(){return state.privacy.lastBackup?new Date(state.privac
 function load() {} // State is loaded only after unlocking.
 async function commit(next) { if(!unlocked||busy){announce('Please wait for the current save to finish.');return false;} busy=true; try { const record=await seal(next); if(!unlocked||localStorage.getItem(vaultKey)!==vaultSnapshot) throw Error('Vault changed'); const encoded=JSON.stringify(record);localStorage.setItem(vaultKey,encoded);vaultSnapshot=encoded; Object.assign(state,next); return true; } catch { announce('Encrypted save failed. Please retry.'); return false; } finally {busy=false;} }
 async function persist(group,day,entry) { const next=structuredClone(state); if(entry===null) delete next[group][day]; else next[group][day]=entry; return commit(next); }
-function gate(message='') { unlocked=false; document.querySelector('.sidebar').hidden=true; document.querySelector('.topbar').hidden=true; const exists=!!localStorage.getItem(vaultKey); screen.innerHTML=intro('Stillpoint','Your private mental health companion.')+`<section class="card"><h2>${exists?'Unlock your vault':'Create your private vault'}</h2><p>${exists?'Enter your existing vault passphrase.':'Use a passphrase of at least 12 characters. It cannot be recovered. Existing Stillpoint entries will be encrypted on this device.'}</p>${message?`<p class="notice">${escapeHtml(message)}</p>`:''}<form id="vault-form">${passField('pass','Passphrase',!exists)}${exists?'':passField('confirm','Confirm passphrase',true)}<button class="button" type="submit">Continue</button><p id="vault-error" role="alert"></p></form></section>`; }
+function gate(message='') { unlocked=false; document.querySelector('.sidebar').hidden=true; document.querySelector('.topbar').hidden=true; let exists;try{exists=!!localStorage.getItem(vaultKey);}catch{screen.innerHTML=intro('Stillpoint','Your private mental health companion.')+'<section class="card" role="alert"><h2>Storage unavailable</h2><p>Allow site storage in your browser and reload. No vault has been created or changed.</p></section>';return;} screen.innerHTML=intro('Stillpoint','Your private mental health companion.')+`<section class="card"><h2>${exists?'Unlock your vault':'Create your private vault'}</h2><p>${exists?'Enter your existing vault passphrase.':'Use a passphrase of at least 12 characters. It cannot be recovered. Existing Stillpoint entries will be encrypted on this device.'}</p>${message?`<p class="notice">${escapeHtml(message)}</p>`:''}<form id="vault-form">${passField('pass','Passphrase',!exists)}${exists?'':passField('confirm','Confirm passphrase',true)}<button class="button" type="submit">Continue</button><p id="vault-error" role="alert"></p></form></section>`; }
 async function unlock(form) {
- if(busy)return; busy=true; const button=form.querySelector('button[type=submit]');button.disabled=true;button.textContent='Working…';
+ if(busy)return; if(!globalThis.crypto?.subtle){form.querySelector('#vault-error').textContent='Secure encryption is unavailable. Open Stillpoint through its HTTPS website, not a downloaded HTML file.';return;} busy=true; const button=form.querySelector('button[type=submit]');button.disabled=true;button.textContent='Working…';
  try {const pass=form.elements.pass.value; const raw=localStorage.getItem(vaultKey); let loaded,k,sa,encoded=raw;
  if(raw){const record=envelope(JSON.parse(raw));sa=bytes(record.salt);k=await derive(pass,sa);loaded=verifiedBackup({format:'stillpoint-backup',version:1,entries:await unseal(record,k)});if(localStorage.getItem(vaultKey)!==raw)throw Error('Vault changed.');}
  else {if(pass.length<12||pass!==form.elements.confirm.value)throw Error('Passphrases must match and contain at least 12 characters.');sa=crypto.getRandomValues(new Uint8Array(16));k=await derive(pass,sa);const legacy=localStorage.getItem(key);const old=JSON.parse(legacy||'{}');loaded=verifiedBackup({format:'stillpoint-backup',version:1,entries:{daily:{},phq:{},gad:{},...old}});const record=await seal(loaded,k,sa);encoded=JSON.stringify(record);await unseal(JSON.parse(encoded),k);if(localStorage.getItem(vaultKey)!==null||localStorage.getItem(key)!==legacy)throw Error('Vault changed.');localStorage.setItem(vaultKey,encoded);if(localStorage.getItem(vaultKey)!==encoded)throw Error('Vault write failed.');try{localStorage.removeItem(key);}catch{announce('Vault created, but the old unencrypted copy could not be removed.');}}
@@ -195,12 +195,12 @@ function options(name, labels, selected, required, css='') {
   return `<div class="options ${css}">${labels.map((label,index) => `<label><input type="radio" name="${name}" value="${index}" ${index===selected?'checked':''} ${required?'required':''}><span>${label}</span></label>`).join('')}</div>`;
 }
 function fieldDate(day) {
-  return `<label class="field"><span>Date</span><input name="date" type="date" value="${day}" min="1900-01-01" max="${dateKey()}" required></label>`;
+  return `<label class="field"><span>Date</span><input name="date" type="date" value="${day}" min="1900-01-01" max="${dateKey()}" required></label><div class="date-shortcuts" aria-label="Quick date selection"><button type="button" class="button secondary" data-date-jump="previous" ${day==='1900-01-01'?'disabled':''}>← Previous day</button><button type="button" class="button secondary" data-date-jump="today" ${day===dateKey()?'disabled':''}>Today</button><button type="button" class="button secondary" data-date-jump="next" ${day===dateKey()?'disabled':''}>Next day →</button></div>`;
 }
 function daily(day) {
   const entry = state.daily[day] || {};
   return intro('Daily check-in','Rate the day as a whole. Aim for around the same time each evening.') + `
-    <form class="card form-card" data-group="daily">${fieldDate(day)}<p class="hint">Use the anchors to guide your personal ratings. These are not clinical severity categories. Higher ratings mean more symptoms or interference.</p>
+    <form class="card form-card" data-group="daily">${fieldDate(day)}${state.daily[day]?'<p class="notice">Editing a saved check-in for this date.</p>':'<p class="hint">No check-in saved for this date yet.</p>'}<p class="hint">Use the anchors to guide your personal ratings. These are not clinical severity categories. Higher ratings mean more symptoms or interference.</p>
     ${metrics.slice(0,4).map(metric => `<fieldset><legend>${metric.label}${metric.optional?' (optional)':''}</legend><p class="hint">${metric.question}</p>
     ${options(metric.key,Array.from({length:11},(_,i)=>i),entry[metric.key],!metric.optional)}${ratingGuide(metric)}
     ${metric.optional?`<button class="text-button" type="button" data-clear="${metric.key}">Clear rating</button>`:''}</fieldset>`).join('')}
@@ -419,16 +419,19 @@ function backupPage() {
     <p class="notice support" id="backup-error" role="status">${escapeHtml(backupMessage)}</p>
     ${counts?`<div class="notice" id="restore-preview" tabindex="-1"><strong>Backup verified</strong><p>${counts.added} missing entries · ${counts.kept} matching entries will be kept.</p><div class="metrics">${groups.map(g=>`<div><strong>${Object.keys(pendingBackup[g]).length}</strong>${({daily:'Daily check-ins',phq:'PHQ-9',gad:'GAD-7',reflections:'Reflections',drafts:'Drafts',behaviour:'Behaviour logs',events:'Significant events',topics:'Discussion topics'})[g]}</div>`).join('')}</div>
     <div class="actions"><button type="button" class="button" id="restore-backup" ${!counts.added||storageError?'disabled':''}>Restore missing entries</button><button type="button" class="button secondary" id="cancel-restore">Done / cancel</button></div></div>`:''}
-    </section><section class="card"><h2>Export data</h2><p>CSV files are not encrypted. Only export information you want to share or analyze.</p><div class="actions"><button class="button secondary" data-export="daily">Daily check-ins CSV</button><button class="button secondary" data-export="scores">Questionnaire scores CSV</button><button class="button secondary" data-export="events">Events CSV</button><button class="button secondary" data-tool-action="export-reflections">Reflections CSV</button><button class="button secondary" data-tool-action="export-behaviour">Behaviour CSV</button></div></section><section class="card"><h2>About Stillpoint</h2><p>Version 2.5 · Reflection and therapy preparation</p><p>Stillpoint stores your encrypted data on this device. It is a self-help companion, not a replacement for professional care. Clearing site data removes your vault. Keep encrypted backups outside your GitHub repository.</p><p class="hint">To install on your device, open your browser menu and choose Install app or Add to Home screen if available.</p></section></div>`;
+    </section><section class="card"><h2>Export data</h2><p>CSV files are not encrypted. Only export information you want to share or analyze.</p><div class="actions"><button class="button secondary" data-export="daily">Daily check-ins CSV</button><button class="button secondary" data-export="scores">Questionnaire scores CSV</button><button class="button secondary" data-export="events">Events CSV</button><button class="button secondary" data-tool-action="export-reflections">Reflections CSV</button><button class="button secondary" data-tool-action="export-behaviour">Behaviour CSV</button></div></section><section class="card"><h2>About Stillpoint</h2><p>Version 2.6 · Reliability and final refinement</p><p>Stillpoint stores your encrypted data on this device. It is a self-help companion, not a replacement for professional care. Clearing site data removes your vault. Keep encrypted backups outside your GitHub repository.</p><p class="hint">To install on your device, open your browser menu and choose Install app or Add to Home screen if available. On iOS, use Safari’s Share menu.</p><div class="app-status-settings"><h3>App availability</h3><p class="hint">Offline readiness is checked against the cached app files. Updates never intentionally clear your vault.</p><p id="settings-pwa-status" role="status">Checking app availability…</p><button class="button secondary" type="button" data-pwa-check>Check for updates</button></div></section></div>`;
 }
+function confirmOtherEdits(form=null){const edited=[...screen.querySelectorAll('form[data-edited="true"]')].some(f=>f!==form);return !edited||confirm('This action refreshes the page. Discard other unsaved changes?');}
 async function makeBackup() {
+  if(!confirmOtherEdits())return;
   if(!unlocked||busy||storageError)return announce('Please wait or unlock your vault before exporting.');
   busy=true;let exported=false;
   try {const snapshot=structuredClone(state), now=new Date().toISOString();snapshot.privacy.lastBackup=now;const contents={format:'stillpoint-backup',version:1,exportedAt:now,entries:snapshot};const record=await seal(contents);verifiedBackup(await unseal(record,secret));if(!unlocked||localStorage.getItem(vaultKey)!==vaultSnapshot)throw Error();downloadFile(JSON.stringify(record,null,2),'application/json','stillpoint-backup-'+dateKey()+'.json');exported=true;busy=false;if(await commit(snapshot)){render();announce('Encrypted backup download initiated. Keep the file somewhere safe.');}else announce('Backup download initiated, but its reminder date could not be saved.');}
   catch {announce(exported?'Backup download initiated, but its reminder date could not be saved.':'Backup could not be created. Your saved data has not changed.');}finally{busy=false;}
 }
-async function savePrivacy(form){const next=structuredClone(state);const idleMinutes=Number(form.elements.idleMinutes.value),backupDays=Number(form.elements.backupDays.value);if(![0,1,5,10,15,30].includes(idleMinutes)||![0,7,14,30,60,90].includes(backupDays))return;Object.assign(next.privacy,{idleMinutes,backupDays,backgroundLock:form.elements.backgroundLock.checked});if(await commit(next)){lastActivity=Date.now();scheduleLock();render();announce('Privacy preferences saved.');}}
+async function savePrivacy(form){if(!confirmOtherEdits(form))return;const next=structuredClone(state);const idleMinutes=Number(form.elements.idleMinutes.value),backupDays=Number(form.elements.backupDays.value);if(![0,1,5,10,15,30].includes(idleMinutes)||![0,7,14,30,60,90].includes(backupDays))return;Object.assign(next.privacy,{idleMinutes,backupDays,backgroundLock:form.elements.backgroundLock.checked});if(await commit(next)){lastActivity=Date.now();scheduleLock();render();announce('Privacy preferences saved.');}}
 async function changePassphrase(form){
+ if(!confirmOtherEdits(form))return;
  if(!unlocked||busy)return;const err=form.querySelector('#change-pass-error'),button=form.querySelector('button[type=submit]');const current=form.elements.current.value, pass=form.elements.newpass.value;
  if(pass.length<12||pass!==form.elements.confirmnew.value){err.textContent='New passphrases must match and contain at least 12 characters.';return;}
  if(!confirm('Change the vault passphrase? Older backup files will still require their original passphrase.'))return;
@@ -511,12 +514,14 @@ function verifiedBackup(backup) {
 function backupActive(read){return unlocked&&read===backupRead&&route().page==='backup';}
 function backupStatus(message){backupMessage=message;const node=document.querySelector('#backup-error');if(node)node.textContent=message;}
 async function readBackup(file) {
+ if(file&&!confirmOtherEdits()){const el=document.getElementById('backup-file');if(el)el.value='';return;}
  const read=++backupRead;pendingBackup=null;pendingEncrypted=null;backupMessage='';render();if(!file)return;backupStatus('Reading backup…');
  try{const raw=JSON.parse(await file.text());if(!backupActive(read))return;if(raw?.format==='stillpoint-encrypted'){pendingEncrypted=envelope(raw);backupMessage='Enter the passphrase used when this backup was created.';render(false,'pass-backupPass');}else{pendingBackup=verifiedBackup(raw);backupMessage='Legacy unencrypted backup. Handle the file privately.';render(false,'restore-preview');}}
  catch(e){if(backupActive(read))backupStatus(e.message.startsWith('Malformed')||e.message.startsWith('Unsupported')?e.message:'Invalid or unsupported Stillpoint JSON backup. Choose a file exported from Stillpoint.');}
 }
 async function verifyEncryptedBackup(form){if(!pendingEncrypted||busy)return;const read=backupRead,record=pendingEncrypted,button=form.querySelector('button[type=submit]');button.disabled=true;backupStatus('Verifying backup…');try{let raw;try{raw=await unseal(record,await derive(form.elements.backupPass.value,bytes(record.salt)));}catch{if(backupActive(read))backupStatus('Unable to decrypt. The passphrase may be incorrect or the file may be damaged.');return;}if(!backupActive(read))return;try{pendingBackup=verifiedBackup(raw);}catch{backupStatus('Decryption succeeded, but the backup contents are invalid or unsupported.');return;}pendingEncrypted=null;backupMessage='';render(false,'restore-preview');}finally{button.disabled=false;}}
 async function restoreBackup() {
+ if(!confirmOtherEdits())return;
   if (!pendingBackup) return;
   try {
     const current = structuredClone(state);
@@ -571,6 +576,7 @@ function render(navigate = false, focusId = '') {
   if (focusId) document.getElementById(focusId)?.focus();
   activeHash = location.hash;
   renderedDay = dateKey();
+  document.dispatchEvent(new Event('stillpoint-render'));
 }
 function updateAssessment() {
   const form = screen.querySelector('form[data-group="phq"],form[data-group="gad"]');
@@ -618,14 +624,15 @@ screen.addEventListener('input', event => {
   if(event.target.form?.id==='tool-form'){captureExercise(event.target.form);return;}
   if(event.target.form?.id==='behaviour-form'&&event.target.name!=='day')event.target.form.dataset.edited='true';
   if(['reflection-edit-form','topic-form'].includes(event.target.form?.id))event.target.form.dataset.edited='true';
-  if(event.target.form?.id==='event-form')event.target.form.dataset.edited='true';
-  if(event.target.form?.id==='privacy-form')event.target.form.dataset.edited='true';
+  if(['event-form','summary-range'].includes(event.target.form?.id))event.target.form.dataset.edited='true';
+  if(['privacy-form','change-pass-form','backup-unlock-form'].includes(event.target.form?.id))event.target.form.dataset.edited='true';
   if (event.target.form?.dataset.group && event.target.name!=='date') event.target.form.dataset.edited = 'true';
 });
 screen.addEventListener('click', async event => {
   const button = event.target.closest('button');
   if (!button) return;
-  if(button.dataset.reportDays){const n=Number(button.dataset.reportDays);reportRange={start:dateAdd(dateKey(),1-n),end:dateKey()};reportOverrides.clear();render(false);return;}
+  if(button.dataset.dateJump){const {group,day}=route(),d=button.dataset.dateJump==='today'?dateKey():dateAdd(day,button.dataset.dateJump==='previous'?-1:1);if(!validDay(d)||d===day)return;location.hash=group?`questionnaires/${group}/${d}`:`checkin/${d}`;return;}
+  if(button.dataset.reportDays){if(!confirmOtherEdits())return;const n=Number(button.dataset.reportDays);reportRange={start:dateAdd(dateKey(),1-n),end:dateKey()};reportOverrides.clear();render(false);return;}
   if(button.dataset.reportAction){const a=button.dataset.reportAction;if(a==='remember'){const next=structuredClone(state);next.privacy.reportTypes=[...typesSelected()];if(await commit(next))announce('Report type choices saved. Individual overrides are not saved.');}else{reportTypes=new Set(a==='all'?reportTypeKeys:a==='defaults'?reportDefaults:[]);reportOverrides.clear();updateReport();}return;}
   if(button.dataset.history){const a=button.dataset.history;if(a==='clear'){historyFilter={q:'',type:'all',start:'',end:'',page:1};render();}else{historyFilter.page+=a==='next'?1:-1;refreshHistory();document.getElementById('history-results')?.scrollIntoView({block:'start'});}return;}
   if(button.dataset.topicAction)return topicAction(button);
@@ -636,6 +643,7 @@ screen.addEventListener('click', async event => {
   if (button.id==='download-backup') return makeBackup();
   if (button.id==='restore-backup') return restoreBackup();
   if (button.id==='cancel-restore') {
+    if(!confirmOtherEdits(document.querySelector('#backup-unlock-form')))return;
     backupRead++;
     pendingBackup = null; pendingEncrypted=null; backupMessage='';
     render(false,'backup-file');
@@ -691,7 +699,11 @@ screen.addEventListener('submit', async event => {
     answers:forms[group].prompts.map((_,index)=>readNumber('q'+index)),
     difficulty:readNumber('difficulty')
   });
-  if (!await persist(group,day,group==='daily'?dailyEntry():assessmentEntry())) return;
+  if(!['daily','phq','gad'].includes(group))return;
+  const entry=group==='daily'?dailyEntry():assessmentEntry();
+  const validRating=(v,max)=>Number.isInteger(v)&&v>=0&&v<=max;
+  if(group==='daily'?(!metrics.slice(0,4).every(m=>m.optional&&entry[m.key]===null||validRating(entry[m.key],10))||!Number.isFinite(entry.sleep)||entry.sleep<0||entry.sleep>24):(!entry.answers.every(v=>validRating(v,3))||entry.difficulty!==null&&!validRating(entry.difficulty,3))){announce('Complete the required ratings before saving.');return;}
+  if (!await persist(group,day,entry)) return;
   form.dataset.edited = 'false';
   const message = group==='daily'?'Check-in saved.':`${forms[group].name} saved. Score ${total(state[group][day].answers)} / ${forms[group].prompts.length*3}.`;
   location.hash = group==='daily'?'overview':`results/${group}/${day}`;
@@ -714,7 +726,7 @@ window.addEventListener('hashchange', async () => {
   render(true);
 });
 window.addEventListener('storage', event => {
-  if(event.key===vaultKey && unlocked){lockVault(true);}
+  if((event.key===vaultKey||event.key===null) && unlocked){lockVault(true);}
 });
 function lockVault(external=false,automatic=false,message='') {
   if(!unlocked)return;
@@ -815,9 +827,12 @@ function discussionPage(){const id=location.hash.split('/')[1],r=Object.hasOwn(s
 async function saveTopic(form){const text=form.elements.text.value.trim(),id=form.dataset.id||crypto.randomUUID(),r=state.topics[id];if(!text||text.length>3000)return announce('Enter a topic up to 3000 characters.');if(await persist('topics',id,{text,createdAt:r?.createdAt||new Date().toISOString(),discussedAt:r?.discussedAt||null})){form.dataset.edited='false';window.history.replaceState(null,'','#discussion');render();announce('Topic saved.');}}
 async function topicAction(b){const id=b.dataset.id,r=state.topics[id];if(!r||busy)return;if(screen.querySelector('form[data-edited="true"]')&&!confirm('Discard unsaved topic changes?'))return;const a=b.dataset.topicAction;if(a==='delete'&&!confirm('Delete this discussion topic?'))return;if(await persist('topics',id,a==='delete'?null:{...r,discussedAt:r.discussedAt?null:new Date().toISOString()})){window.history.replaceState(null,'','#discussion');render();announce(a==='delete'?'Topic deleted.':'Topic updated.');}}
 
-async function toolAction(b){const id=b.dataset.id,a=b.dataset.toolAction;if(exerciseTransition||busy)return;if(a==='copy')return copyReflection(id);if(a==='export-reflections'||a==='export-behaviour'){if(!confirm('CSV files are unencrypted. Continue?'))return;const rows=a==='export-reflections'?[['ID','Created at','Modified at','Tool','Field','Value'],...Object.entries(state.reflections).flatMap(([id,r])=>Object.entries(r.answers).map(([k,v])=>[id,r.createdAt,r.modifiedAt||'',r.tool,k,v]))]:[['Date','Count','Notes'],...Object.entries(state.behaviour).map(([d,r])=>[d,r.count,r.notes])];downloadFile(rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv','stillpoint-'+(a==='export-reflections'?'reflections':'behaviour')+'.csv');return;}if((a==='start'||a==='session')&&Object.hasOwn(tools,id)){if(screen.querySelector('form[data-edited="true"]')&&!confirm('Discard unsaved behaviour log changes?'))return;beginExercise(id,a==='session'?'session':'draft');}else if(a==='discard-draft'&&Object.hasOwn(tools,id)&&confirm('Delete this unfinished draft?')&&(!screen.querySelector('form[data-edited="true"]')||confirm('Discard unsaved behaviour log changes?'))){if(await persist('drafts',id,null))render();}else if(a==='delete'&&confirm('Delete this reflection?')){if(await persist('reflections',id,null))render();}else if(a==='delete-behaviour'&&confirm('Delete this log?')){if(await persist('behaviour',id,null))render();}else if(a==='export'&&confirm('CSV files are unencrypted. Continue?')){const rows=[['Date','Tool','Field','Value'],...Object.values(state.reflections).flatMap(r=>Object.entries(r.answers).map(([k,v])=>[r.createdAt,r.tool,k,v])),...Object.entries(state.behaviour).flatMap(([day,r])=>Object.entries(r).map(([k,v])=>[day,'behaviour',k,v]))];downloadFile(rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv','stillpoint-reflections.csv');}}
+async function toolAction(b){const id=b.dataset.id,a=b.dataset.toolAction;if(exerciseTransition||busy)return;if(a==='copy')return copyReflection(id);if(a==='export-reflections'||a==='export-behaviour'){if(!confirm('CSV files are unencrypted. Continue?'))return;const rows=a==='export-reflections'?[['ID','Created at','Modified at','Tool','Field','Value'],...Object.entries(state.reflections).flatMap(([id,r])=>Object.entries(r.answers).map(([k,v])=>[id,r.createdAt,r.modifiedAt||'',r.tool,k,v]))]:[['Date','Count','Notes'],...Object.entries(state.behaviour).map(([d,r])=>[d,r.count,r.notes])];downloadFile(rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv','stillpoint-'+(a==='export-reflections'?'reflections':'behaviour')+'.csv');return;}if((a==='start'||a==='session')&&Object.hasOwn(tools,id)){if(screen.querySelector('form[data-edited="true"]')&&!confirm('Discard unsaved behaviour log changes?'))return;beginExercise(id,a==='session'?'session':'draft');}else if(a==='discard-draft'&&Object.hasOwn(tools,id)&&confirm('Delete this unfinished draft?')&&(!screen.querySelector('form[data-edited="true"]')||confirm('Discard unsaved behaviour log changes?'))){if(await persist('drafts',id,null))render();}else if(a==='delete'&&confirmOtherEdits()&&confirm('Delete this reflection?')){if(await persist('reflections',id,null))render();}else if(a==='delete-behaviour'&&confirmOtherEdits()&&confirm('Delete this log?')){if(await persist('behaviour',id,null))render();}else if(a==='export'&&confirm('CSV files are unencrypted. Continue?')){const rows=[['Date','Tool','Field','Value'],...Object.values(state.reflections).flatMap(r=>Object.entries(r.answers).map(([k,v])=>[r.createdAt,r.tool,k,v])),...Object.entries(state.behaviour).flatMap(([day,r])=>Object.entries(r).map(([k,v])=>[day,'behaviour',k,v]))];downloadFile(rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv','stillpoint-reflections.csv');}}
 function loadBehaviour(form,day){const e=state.behaviour[day];form.elements.day.value=day;form.elements.count.value=e?.count??'';form.elements.notes.value=e?.notes??'';form.dataset.loadedDay=day;form.dataset.edited='false';form.querySelector('button[type=submit],button').textContent=e?'Update daily log':'Save daily log';}
 async function saveBehaviour(form){const d=new FormData(form),day=d.get('day');if(!validDay(day)||!Number.isSafeInteger(Number(d.get('count')))||Number(d.get('count'))<0){announce('Choose a valid date and nonnegative whole number.');return;}if(state.behaviour[day]&&!confirm('Replace the existing log for this day?'))return;if(await persist('behaviour',day,{count:Number(d.get('count')),notes:d.get('notes')})){form.dataset.edited='false';render();const updated=document.getElementById('behaviour-form');if(updated)loadBehaviour(updated,day);announce('Behaviour log saved.');}}
 
 gate();
 
+
+// v2.6: an app-shell update must not interrupt work or a cryptographic operation.
+function stillpointCanReload(){return !busy&&!autoLocking&&!exerciseTransition&&!exercise&&!screen.querySelector('form[data-edited="true"]')&&!pendingEncrypted&&!pendingBackup;}

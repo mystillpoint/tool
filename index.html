@@ -32,6 +32,7 @@
 <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
 <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 15A8 8 0 0 1 9 4a8 8 0 1 0 11 11Z"/></symbol>
 </svg>
+<a class="skip-link" href="#main" id="skip-main">Skip to content</a>
 <div class="layout">
 <aside class="sidebar">
 <a class="brand" href="#overview"><span class="brand-mark"><svg><use href="#i-flower"/></svg></span><span>Stillpoint<small>Monitor · Respond · Reflect</small></span></a>
@@ -44,8 +45,9 @@
 </nav>
 <div class="privacy"><svg><use href="#i-lock"/></svg><div><strong>Stored on this device</strong><p>Your entries are encrypted locally. Clearing site data erases them.</p></div></div>
 </aside>
-<main id="main">
+<main id="main" tabindex="-1">
 <header class="topbar"><span id="crumb">Home</span><div class="topbar-actions"><button class="button secondary" id="lock-app" type="button">Lock</button><span class="today" id="today"></span><button id="install-app" class="button secondary" type="button" hidden>Install app</button></div></header>
+<div class="pwa-bar" id="pwa-bar" hidden><span id="pwa-status" role="status" aria-live="polite"></span><button type="button" class="button secondary" id="pwa-update" hidden>Update app</button></div>
 <div class="content" id="screen"></div>
 <div id="announcement" role="status" aria-live="polite"></div>
 <noscript>Enable JavaScript to use the tracker.</noscript>

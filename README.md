@@ -1,6 +1,6 @@
-# Stillpoint 2.5
+# Stillpoint 2.6
 
-Stillpoint is a static, browser-local tracker for depression, anxiety, daily functioning, sleep, and overwhelm. It also includes guided 4 Steps + 1, CBT thought records and DBT emotion regulation exercises, optional behaviour logs, and reflection history. It includes daily notes, motivation examples, PHQ-9 and GAD-7 questionnaires, seven-day rolling averages, and downloadable CSV histories.
+Stillpoint is a static, browser-local tracker for depression, anxiety, symptom interference, sleep, and overwhelm. It also includes guided 4 Steps + 1, CBT thought records and DBT emotion regulation exercises, optional behaviour logs, and reflection history. It includes daily notes, motivation examples, PHQ-9 and GAD-7 questionnaires, seven-day rolling averages, and downloadable CSV histories.
 
 ## Publish with GitHub Pages
 
@@ -21,7 +21,7 @@ If you already published Stillpoint, replace the site files in the same reposito
 
 [Install a web app in Chrome on Android](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid&hl=en)
 
-For future code updates, increment the cache version in `sw.js` whenever you change cached app files. Chrome checks for the new worker online. After it downloads the update, close all open Stillpoint tabs and app windows and reopen the app to use the new version.
+For the first update from v2.5, close all open Stillpoint tabs and app windows once the new files have been deployed and loaded online, then reopen. Future v2.6-compatible updates display an update notice; select Update app and then Reload app when ready. The app refuses these actions while an exercise, unsaved form, save operation or backup preview is active. Settings → About Stillpoint → Check for updates checks for a new app shell. Offline readiness is based on a complete cached shell and an active controlling worker; the offline indicator reflects browser connectivity, not a guarantee of internet reachability. Increment the service-worker cache version whenever changing shell files.
 
 ## Appointment summary, backup, and reminders
 
@@ -122,3 +122,30 @@ JavaScript syntax checks; Chromium interaction tests with simulated storage and 
 ### v2.5 validation
 
 Chromium with synthetic data and simulated storage: category and subtype selection, individual overrides, range changes, report preference saving, select all/none, print visibility, history search/filter/pagination, reflection edits and draft preservation, simulated clipboard copying, topic creation/edit/status and report inclusion; 48 layout checks from 320 to 1440 px with no page errors. Actual Web Crypto test: unlock of encrypted v2.4 fixture without rewriting, preservation of seven previous record groups and privacy preferences, encrypted new topic/edit/preference save and reopen, backup verification, duplicate counting and invalid topic rejection. Physical Android operation, real clipboard integration, actual print/PDF output and live installed PWA update/offline caching remain unverified.
+
+
+## v2.6 — Reliability and final refinement
+
+- Visible offline setup, readiness, connection and update states; manual update checking in Settings.
+- Explicit waiting-worker activation and a separate reload action; no automatic reload during exercises or unsaved forms. Cache cleanup is scoped to Stillpoint's shell, not its vault or unrelated applications.
+- Previous day / Today / Next day shortcuts for check-ins and questionnaires; existing records clearly identified.
+- Cross-form unsaved-edit protection for Settings/backup actions and report date presets; guards around log/reflection deletion.
+- Added defensive validation for daily/questionnaire form saves; storage-unavailable and insecure-origin messaging; lock when the vault is changed or cleared in another tab.
+- Improved keyboard skip link, visible focus, rating touch targets, expandable summaries, mobile forms, safe navigation and status layout.
+- Vault key, encryption envelope, record groups and field identifiers unchanged. No Addiction Urge Response migration. Automatic locking may still discard unsubmitted non-exercise forms and session-only responses; save before leaving. Backups and report sharing retain their existing privacy rules.
+
+### Verification
+
+Chromium DOM/interaction regression tests with simulated storage: 48 history/report/layout combinations, 84 exercise/review layout combinations, and 44 monitoring/layout combinations (176 checks, including overlapping pages). Tested report selection, exercise drafts, session-only flows, events, questionnaires, history, discussion lists, date shortcuts, keyboard skip and cross-form guards. PWA UI and service-worker cache logic tested with mocked browser APIs. Actual Web Crypto separately verified opening a v2.5 encrypted fixture containing all eight record groups and preferences without rewriting it; saving, reopening and backup validation passed. JavaScript syntax and archive integrity checked.
+
+Live local browser navigation returned ERR_BLOCKED_BY_ADMINISTRATOR. Therefore actual service-worker registration, real offline reload, real installed update activation/reload, device clipboard/printing, Android keyboard and screen-reader behaviour remain unverified. This is not a security audit or clinical validation.
+
+### Device acceptance checklist
+
+1. Export and verify an encrypted backup in v2.5. Keep it outside GitHub.
+2. Deploy v2.6 at the same URL and close/reopen all old instances. Confirm Settings shows 2.6, and history and preferences remain intact.
+3. Wait for Settings to show Ready for offline use. Turn off connectivity, close/reopen, unlock, test a check-in or draft, then reconnect.
+4. Test date changes, navigating away from an edited form, draft resumption, and the report preview/print.
+5. A future release should display Update app, then Reload app; verify with a subsequent deployed version.
+
+Never clear site data, uninstall as a troubleshooting step, or upload personal backups to GitHub.
