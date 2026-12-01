@@ -34,7 +34,7 @@ const forms = {
 };
 const frequency = ['Not at all','Several days','More than half the days','Nearly every day'];
 const difficulty = ['Not difficult at all','Somewhat difficult','Very difficult','Extremely difficult'];
-const titles = {overview:'Overview',checkin:'Daily check-in',questionnaires:'Questionnaires',trends:'Trends',history:'History',summary:'Appointment summary',backup:'Privacy and backups',respond:'Respond'};
+const titles = {overview:'Home',monitor:'Monitor',reflect:'Reflect',checkin:'Daily check-in',questionnaires:'Questionnaires',trends:'Trends',history:'History',summary:'Appointment summary',backup:'Settings',respond:'Respond'};
 const icon = name => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const dateKey = (date = new Date()) => [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
@@ -151,30 +151,37 @@ function questionnaireStatus(group) {
   const label = displayDate(due,{month:'short',day:'numeric'});
   return due<dateKey() ? 'Due since '+label : 'Next suggested '+label;
 }
+const toolPresentation = {urge:{icon:'heart',label:'Urge response'},cbt:{icon:'brain',label:'Thought record'},dbt:{icon:'waves',label:'Emotion regulation'}};
+function destination(href, pictogram, title, description, extra='') {
+  return `<a class="destination" href="${href}"><span class="tile-icon">${icon(pictogram)}</span><span class="destination-copy"><strong>${title}</strong><small>${description}</small>${extra}</span>${icon('arrow')}</a>`;
+}
+function questionnaireLinks() {
+  return Object.entries(forms).map(([group,form])=>{
+    const last=sortDays(state[group])[0], result=last&&state[group][last];
+    return destination('#questionnaires/'+group,'list',form.name+' · '+form.type,questionnaireStatus(group),result?`<small>Latest score: ${total(result.answers)} / ${form.prompts.length*3}</small>`:'');
+  }).join('');
+}
+function toolLinks() {
+  return Object.entries(tools).map(([id,t])=>destination('#respond/'+id,toolPresentation[id].icon,toolPresentation[id].label,t.desc,state.drafts[id]?'<small class="draft-label">Unfinished draft · Resume</small>':'')).join('');
+}
 function overview() {
-  const saved = state.daily[dateKey()];
-  const links = Object.entries(forms).map(([group,form]) => `<a class="question-link" href="#questionnaires/${group}">
-  <span class="tile-icon ${group==='gad'?'green':''}">${icon('list')}</span><span><strong>${form.name} · ${form.type}</strong><small class="${(questionnaireDue(group) || '9999')<=dateKey()?'is-due':''}">${questionnaireStatus(group)}</small></span>${icon('arrow')}</a>`).join('');
-  const due = Object.keys(forms).some(group => {
-    const next = questionnaireDue(group);
-    return next && next <= dateKey();
-  });
-  const questionnaireCard = `<section class="card ${due?'due-card':''}">
-    <div><h2>${due?'Questionnaire reminder':'Questionnaires'}</h2><p>${due?'A two-week questionnaire is ready.':'Review symptoms every two weeks.'}</p></div>
-    <div class="question-card-links">${links}</div></section>`;
-  const latest = sortDays(state.daily)[0];
-  return intro('Your overview','Track how you’re feeling and see what changes over time.') + `
-    ${backupDue()?`<section class="card backup-reminder"><h2>Backup reminder</h2><p>Keep an encrypted copy of your history in a safe place.</p><a class="text-button" href="#backup">Manage backup →</a></section>`:''}
-    <section class="hero"><div><div class="kicker">${icon('moon')}<span>Daily check-in</span></div>
-    <h2>${saved?'Today’s check-in is saved':'How was your day?'}</h2><p>Record your mood, anxiety, daily functioning, and sleep in about a minute.</p>
-    <a class="button" href="#checkin">${saved?'Edit today’s check-in':'Start today’s check-in'} ${icon('arrow')}</a></div>
-    <svg class="hero-art" viewBox="0 0 164 114" aria-hidden="true"><circle class="halo" cx="92" cy="56" r="42"/><circle class="halo" cx="92" cy="56" r="32"/><path d="M92 21c1 22 14 34 35 35-21 1-34 14-35 36-1-22-14-35-35-36 21-1 34-13 35-35ZM43 15v18m-9-9h18m93 47v14m-7-7h14M46 83v12m-6-6h12"/><circle cx="134" cy="27" r="3"/></svg></section>
-    <section class="card overview-respond"><h2>Respond</h2><p>Take a moment for yourself with a guided exercise.</p><a class="button secondary" href="#respond">Open tools</a></section>${due?questionnaireCard:''}
-    <div class="grid">${symptomCard(14,true)}<div class="side-stack">
-    ${due?'':questionnaireCard}
-    <section class="card"><div class="card-head"><h2>Recent activity</h2><a class="text-button" href="#history">View history →</a></div>
-    <p>${latest?`Last check-in · ${displayDate(latest)}`:'Your latest check-in will appear here.'}</p></section>
-    </div></div>`;
+  const saved=state.daily[dateKey()], latest=sortDays(state.daily)[0];
+  const due=Object.keys(forms).some(group=>questionnaireDue(group)&&questionnaireDue(group)<=dateKey());
+  const days=Object.keys(state.daily).filter(day=>day>=dateAdd(dateKey(),-6)&&day<=dateKey());
+  const snapshot=metrics.slice(0,3).map(m=>{const values=days.map(d=>state.daily[d][m.key]).filter(v=>typeof v==='number'&&Number.isFinite(v));return `<div><strong>${values.length?(values.reduce((a,b)=>a+b,0)/values.length).toFixed(1):'—'}</strong>${m.label}<br><small>${values.length} of 7 days</small></div>`;}).join('');
+  return intro('Your overview','A space to monitor, respond and reflect.')+`<div class="home-stack">
+    <section class="hero"><div><div class="kicker">${icon('moon')} Daily check-in</div><h2>${saved?'Today’s check-in is saved':'How are you feeling today?'}</h2><p>${saved?'You can revisit or update your entry at any time.':'Take a moment to record how you’re doing.'}</p><a class="button" href="#checkin">${saved?'Edit today’s check-in':'Check in'} ${icon('arrow')}</a></div></section>
+    <section class="card"><div class="card-head"><div><h2>Take a moment for yourself</h2><p>Explore an urge, thought or emotion.</p></div></div><div class="destination-list tool-links">${toolLinks()}</div></section>
+    <section class="card ${due?'home-due':''}"><div class="card-head"><div><h2>${due?'Questionnaire reminder':'Questionnaires'}</h2><p>Suggested every two weeks.</p></div><a class="text-button" href="#questionnaires">View all</a></div><div class="destination-list">${questionnaireLinks()}</div></section>
+    <section class="card"><div class="card-head"><div><h2>Recent wellbeing</h2><p>Average ratings over the last 7 calendar days.</p></div><a class="text-button" href="#trends">View trends ${icon('arrow')}</a></div>${days.length?`<div class="metrics">${snapshot}</div>`:'<p class="empty-state">Your weekly snapshot will appear after your first check-in.</p>'}<p class="hint snapshot-note">${latest?'Last check-in · '+displayDate(latest):'No check-ins yet.'}</p></section>
+    ${backupDue()?`<section class="card backup-reminder"><h2>Backup reminder</h2><p>Keep an encrypted copy of your history somewhere safe.</p><a class="button secondary" href="#settings">Manage backup ${icon('arrow')}</a></section>`:''}
+  </div>`;
+}
+function monitor() {
+  return intro('Monitor','Check in with yourself and track your mental health over time.')+`<div class="stack"><section class="card"><h2>Daily check-in</h2><p>${state.daily[dateKey()]?'Today’s entry is saved. You can update it if needed.':'Record your symptoms, sleep and everyday functioning.'}</p><a class="button" href="#checkin">${state.daily[dateKey()]?'Edit today’s check-in':'Start check-in'} ${icon('arrow')}</a></section><section class="card"><h2>Questionnaires</h2><p>PHQ-9 and GAD-7 are suggested every two weeks.</p><div class="destination-list">${questionnaireLinks()}</div><div class="actions"><a class="button secondary" href="#questionnaires">All questionnaires</a></div></section></div>`;
+}
+function reflect() {
+  return intro('Reflect','Revisit your experiences and prepare for conversations with your care team.')+`<section class="card"><div class="destination-list">${destination('#trends','chart','Trends','Explore symptom and questionnaire patterns.')}${destination('#history','clock','History','Review saved check-ins and questionnaire results.')}${destination('#respond/history','book','Reflection history','Review saved exercises and behaviour logs.')}${destination('#summary','list','Appointment summary','Prepare a report for your care team.')}</div></section>`;
 }
 function options(name, labels, selected, required, css='') {
   return `<div class="options ${css}">${labels.map((label,index) => `<label><input type="radio" name="${name}" value="${index}" ${index===selected?'checked':''} ${required?'required':''}><span>${label}</span></label>`).join('')}</div>`;
@@ -257,13 +264,11 @@ function historyRow(group,day) {
   ${entry.notes?`<p class="entry-notes">${escapeHtml(entry.notes)}</p>`:''}
   ${entry.motivation?`<p class="entry-notes"><strong>Motivation</strong> · ${escapeHtml(entry.motivation)}</p>`:''}</article>`;
 }
-function history() {
+function historyPage() {
   const checkins = sortDays(state.daily);
   const assessments = Object.keys(forms).flatMap(group=>sortDays(state[group]).map(day=>({group,day}))).sort((a,b)=>b.day.localeCompare(a.day));
   return intro('History','Review and edit your entries, or download a copy to share with your care team.') + `
-  <div class="stack"><section class="card"><div class="card-head"><div><h2>Privacy and backups</h2><p>Manage vault security and keep an encrypted copy of your history.</p></div></div>
-  <div class="actions"><a class="button secondary" href="#backup">Manage backup ${icon('arrow')}</a></div></section>
-  <section class="card"><div class="card-head"><h2>Daily entries</h2>${checkins.length?'<button class="text-button" data-export="daily">Download CSV</button>':''}</div>
+  <div class="stack"><section class="card"><div class="card-head"><h2>Daily entries</h2>${checkins.length?'<button class="text-button" data-export="daily">Download CSV</button>':''}</div>
   ${checkins.length ? checkins.map(day=>historyRow('daily',day)).join('') : '<p>No daily check-ins yet.</p>'}</section>
   <section class="card"><div class="card-head"><h2>Questionnaire scores</h2>${assessments.length?'<button class="text-button" data-export="scores">Download CSV</button>':''}</div>
   ${assessments.length?assessments.map(({group,day})=>historyRow(group,day)).join(''):'<p>No questionnaire scores yet.</p>'}</section><section class="card"><h2>Therapeutic reflections</h2><p>Review saved exercises and daily behaviour logs.</p><a class="button secondary" href="#respond/history">View reflection history ${icon('arrow')}</a></section></div>`;
@@ -417,14 +422,14 @@ function backupCounts(backup, current = {}) {
 function backupPage() {
   const counts = pendingBackup && backupCounts(pendingBackup,state), p=state.privacy;
   const opts=(values,selected)=>values.map(([v,label])=>`<option value="${v}" ${v===selected?'selected':''}>${label}</option>`).join('');
-  return intro('Privacy and backups','Manage your encrypted vault and keep recoverable copies of your data.')+`
+  return intro('Settings','Manage your privacy, backups and data.')+`
   <div class="stack">
     <section class="card"><h2>Privacy preferences</h2><form id="privacy-form">
     <label class="field">Lock after inactivity<select name="idleMinutes">${opts([[0,'Never automatically'],[1,'1 minute'],[5,'5 minutes'],[10,'10 minutes'],[15,'15 minutes'],[30,'30 minutes']],p.idleMinutes)}</select></label>
     <label class="privacy-check"><input type="checkbox" name="backgroundLock" ${p.backgroundLock?'checked':''}> Lock when the app goes into the background</label>
     <p class="hint">Automatic locking clears the unlocked screen. Saved entries and drafts remain encrypted. Current exercise answers are saved if possible; unsubmitted daily check-ins, questionnaires and behaviour logs may be lost. Save your work before leaving.</p>
     <label class="field">Backup reminders<select name="backupDays">${opts([[0,'Off'],[7,'Every 7 days'],[14,'Every 14 days'],[30,'Every 30 days'],[60,'Every 60 days'],[90,'Every 90 days']],p.backupDays)}</select></label>
-    <p class="hint">Reminders appear on Overview only, not as phone notifications.</p><button type="submit" class="button">Save preferences</button></form></section>
+    <p class="hint">Reminders appear on Home only, not as phone notifications.</p><button type="submit" class="button">Save preferences</button></form></section>
     <section class="card"><h2>Change passphrase</h2><p>Re-encrypt your current vault with a new passphrase. Older backups still require their original passphrase. Make a backup first.</p>
     <form id="change-pass-form">${passField('current','Current passphrase')}${passField('newpass','New passphrase (12 characters minimum)',true)}${passField('confirmnew','Confirm new passphrase',true)}<button type="submit" class="button">Change passphrase</button><p id="change-pass-error" class="notice support" role="alert"></p></form></section>
     <section class="card"><h2>Download encrypted backup</h2><p>Includes all six record groups, drafts and privacy preferences. Keep the file outside your GitHub repository and remember the passphrase used when it was created.</p><p><strong>Last backup export:</strong> ${escapeHtml(backupDateLabel())}</p><p class="hint">This records when a download was initiated, not whether the file was saved successfully. Verify the downloaded file below.</p>
@@ -435,7 +440,7 @@ function backupPage() {
     <p class="notice support" id="backup-error" role="status">${escapeHtml(backupMessage)}</p>
     ${counts?`<div class="notice" id="restore-preview" tabindex="-1"><strong>Backup verified</strong><p>${counts.added} missing entries · ${counts.kept} matching entries will be kept.</p><div class="metrics">${groups.map(g=>`<div><strong>${Object.keys(pendingBackup[g]).length}</strong>${({daily:'Daily check-ins',phq:'PHQ-9',gad:'GAD-7',reflections:'Reflections',drafts:'Drafts',behaviour:'Behaviour logs'})[g]}</div>`).join('')}</div>
     <div class="actions"><button type="button" class="button" id="restore-backup" ${!counts.added||storageError?'disabled':''}>Restore missing entries</button><button type="button" class="button secondary" id="cancel-restore">Done / cancel</button></div></div>`:''}
-    </section></div>`;
+    </section><section class="card"><h2>Export data</h2><p>CSV files are not encrypted. Only export information you want to share or analyze.</p><div class="actions"><button class="button secondary" data-export="daily">Daily check-ins CSV</button><button class="button secondary" data-export="scores">Questionnaire scores CSV</button><button class="button secondary" data-tool-action="export">Reflections and behaviour CSV</button></div></section><section class="card"><h2>About Stillpoint</h2><p>Version 2.2 · Interface and design</p><p>Stillpoint stores your encrypted data on this device. It is a self-help companion, not a replacement for professional care. Clearing site data removes your vault. Keep encrypted backups outside your GitHub repository.</p><p class="hint">To install on your device, open your browser menu and choose Install app or Add to Home screen if available.</p></section></div>`;
 }
 async function makeBackup() {
   if(!unlocked||busy||storageError)return announce('Please wait or unlock your vault before exporting.');
@@ -547,29 +552,34 @@ async function restoreBackup() {
 
 function route() {
   const [section,detail,assessmentDate] = location.hash.slice(1).split('/');
-  const page = Object.hasOwn(titles,section) ? section : 'overview';
+  const page = section==='settings'?'backup':Object.hasOwn(titles,section) ? section : 'overview';
   const group = Object.hasOwn(forms,detail) && page==='questionnaires' ? detail : null;
   const value = group ? assessmentDate : detail;
   return {page,group,day:validDay(value)?value:dateKey()};
+}
+function sectionNav(section,page) {
+  if(section==='monitor'&&page!=='monitor')return `<div class="section-nav" aria-label="Monitor pages"><a href="#monitor" class="text-button">← Monitor</a><a href="#checkin" ${page==='checkin'?'aria-current="page"':''}>Daily check-in</a><a href="#questionnaires" ${page==='questionnaires'?'aria-current="page"':''}>Questionnaires</a></div>`;
+  if(section==='reflect'&&page!=='reflect')return `<div class="section-nav" aria-label="Reflect pages"><a href="#reflect" class="text-button">← Reflect</a>${[['trends','Trends'],['history','History'],['respond/history','Reflections'],['summary','Summary']].map(([href,label])=>`<a href="#${href}" ${location.hash==='#'+href?'aria-current="page"':''}>${label}</a>`).join('')}</div>`;
+  return '';
 }
 function render(navigate = false, focusId = '') {
   if(!unlocked)return;
   const {page,group,day} = route();
   document.querySelector('#today').innerHTML = icon('calendar')+displayDate(dateKey(),{weekday:'long',month:'long',day:'numeric'});
   document.querySelector('#crumb').textContent = titles[page];
-  for (const link of document.querySelectorAll('nav a')) {
-    if (link.hash==='#'+page) link.setAttribute('aria-current','page');
+  const section = page==='checkin'||page==='questionnaires'||page==='monitor'?'monitor':page==='reflect'||page==='trends'||page==='history'||page==='summary'||(page==='respond'&&location.hash==='#respond/history')?'reflect':page==='backup'?'settings':page;
+  for (const link of document.querySelectorAll('#primary-nav a')) {
+    if (link.hash==='#'+section) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
   }
-  const pages = {overview,checkin:()=>daily(day),questionnaires:()=>group?assessment(group,day):questionnaires(),trends,history,summary,backup:backupPage,respond};
-  screen.innerHTML = (storageError?'<p class="notice support" role="alert">Saved entries could not be read. Check that this browser allows site storage, then reload.</p>':'') + pages[page]();
+  const pages = {overview,monitor,reflect,checkin:()=>daily(day),questionnaires:()=>group?assessment(group,day):questionnaires(),trends,history:historyPage,summary,backup:backupPage,respond};
+  screen.innerHTML = (storageError?'<p class="notice support" role="alert">Saved entries could not be read. Check that this browser allows site storage, then reload.</p>':'') + sectionNav(section,page) + pages[page]();
   updateAssessment();
   if (navigate) {
     window.scrollTo(0,0);
     screen.querySelector('h1')?.focus({preventScroll:true});
   }
   if (focusId) document.getElementById(focusId)?.focus();
-  if(navigate){const nav=document.querySelector('nav'),link=nav.querySelector('a[aria-current]');if(link&&nav.scrollWidth>nav.clientWidth)nav.scrollLeft=Math.max(0,link.offsetLeft-nav.offsetLeft-8);}
   activeHash = location.hash;
   renderedDay = dateKey();
 }
@@ -612,6 +622,7 @@ screen.addEventListener('change', event => {
 });
 screen.addEventListener('input', event => {
   if(['tool-form','behaviour-form'].includes(event.target.form?.id))event.target.form.dataset.edited='true';
+  if(event.target.form?.id==='privacy-form')event.target.form.dataset.edited='true';
   if (event.target.form?.dataset.group && event.target.name!=='date') event.target.form.dataset.edited = 'true';
 });
 document.querySelector('nav a[href="#respond"]').addEventListener('click',event=>{if(location.hash==='#respond'&&toolId){event.preventDefault();if(busy)return;if(screen.querySelector('form[data-edited="true"]')&&!confirm('Leave this exercise and discard unsaved changes?'))return;toolId=null;render(true);}});
@@ -715,7 +726,7 @@ window.addEventListener('beforeunload',event=>{if(unlocked && (busy || screen.qu
 function refreshReminderDate() {
   if(!unlocked||busy||autoLocking)return;
   const {page,group} = route();
-  if (renderedDay!==dateKey() && (page==='overview' || (page==='questionnaires' && !group))) render();
+  if (renderedDay!==dateKey() && (page==='overview' || page==='monitor' || (page==='questionnaires' && !group))) render();
 }
 window.addEventListener('focus',()=>{checkAutoLock();if(unlocked&&!autoLocking)refreshReminderDate();});
 document.addEventListener('visibilitychange',() => {
@@ -731,8 +742,8 @@ const tools = {
 };
 let toolId=null;
 const rating=(name,label,value)=>`<label class="field">${label}<select name="${name}"><option value="">Not rated</option>${Array.from({length:11},(_,i)=>`<option value="${i}" ${String(value)===String(i)?'selected':''}>${i}/10</option>`).join('')}</select></label>`;
-function respond(){if(location.hash==='#respond/history')return intro('Reflection history','Review your saved exercises and optional behaviour logs.')+`<div class="stack">${reflectionHistory()}<div><a class="button secondary" href="#respond">Back to tools</a></div></div>`;if(toolId && tools[toolId] && state.drafts[toolId]){const t=tools[toolId],d=state.drafts[toolId],i=d.step,st=t.steps[i];return intro(t.title,`Step ${i+1} of ${t.steps.length}`)+`<section class="card form-card"><progress aria-label="Exercise progress" max="${t.steps.length}" value="${i+1}"></progress><h2>${st.name}</h2><p>${st.desc||''}</p>${st.example?`<p class="notice">${escapeHtml(st.example)}</p>`:''}<form id="tool-form">${i===0?rating('before','Intensity before',d.answers.before):''}${st.fields.map(([k,q])=>`<label class="field">${q}<textarea name="${k}" rows="3">${escapeHtml(d.answers[k])}</textarea></label>`).join('')}${i===t.steps.length-1?rating('after','Intensity now',d.answers.after):''}<p class="hint">All responses are optional. Drafts save when you navigate using these buttons.</p><div class="actions">${i?'<button class="button secondary" value="back">Back</button>':''}<button class="button secondary" value="pause">Save draft & exit</button>${i===t.steps.length-1?'<button class="button" value="save">Save reflection</button><button class="button secondary" value="discard">Finish without saving</button>':'<button class="button" value="next">Continue</button>'}</div></form></section>`;}
-return intro('Respond','Choose a guided exercise. You can skip any question.')+`<div class="stack">${Object.entries(tools).map(([id,t])=>`<section class="card"><h2>${t.title}</h2><p>${t.desc}</p><div class="actions"><button class="button" data-tool-action="start" data-id="${id}">${state.drafts[id]?'Resume draft':'Begin'}</button>${state.drafts[id]?`<button class="text-button danger" data-tool-action="discard-draft" data-id="${id}">Delete draft</button>`:''}</div></section>`).join('')}<section class="card"><h2>Optional daily behaviour log</h2><form id="behaviour-form"><label class="field">Date<input type="date" name="day" value="${dateKey()}" max="${dateKey()}" required></label><label class="field">Number of times acted on an urge<input type="number" name="count" min="0" step="1" required></label><label class="field">Type or notes (optional)<textarea name="notes"></textarea></label><button class="button">Save daily log</button></form></section><section class="card"><h2>Reflection history</h2><p>Review saved reflections, behaviour logs and intensity ratings.</p><a class="button secondary" href="#respond/history">View history ${icon('arrow')}</a></section></div>`;}
+function respond(){if(location.hash==='#respond/history')return intro('Reflection history','Review your saved exercises and optional behaviour logs.')+`<div class="stack">${reflectionHistory()}<div><a class="button secondary" href="#reflect">Back to Reflect</a></div></div>`;if(toolId && tools[toolId] && state.drafts[toolId]){const t=tools[toolId],d=state.drafts[toolId],i=d.step,st=t.steps[i];return intro(t.title,`Step ${i+1} of ${t.steps.length}`)+`<section class="card form-card"><progress aria-label="Exercise progress" max="${t.steps.length}" value="${i+1}"></progress><h2>${st.name}</h2><p>${st.desc||''}</p>${st.example?`<p class="notice">${escapeHtml(st.example)}</p>`:''}<form id="tool-form">${i===0?rating('before','Intensity before',d.answers.before):''}${st.fields.map(([k,q])=>`<label class="field">${q}<textarea name="${k}" rows="3">${escapeHtml(d.answers[k])}</textarea></label>`).join('')}${i===t.steps.length-1?rating('after','Intensity now',d.answers.after):''}<p class="hint">All responses are optional. Drafts save when you navigate using these buttons.</p><div class="actions">${i?'<button class="button secondary" value="back">Back</button>':''}<button class="button secondary" value="pause">Save draft & exit</button>${i===t.steps.length-1?'<button class="button" value="save">Save reflection</button><button class="button secondary" value="discard">Finish without saving</button>':'<button class="button" value="next">Continue</button>'}</div></form></section>`;}
+const selected=location.hash.split('/')[1];if(Object.hasOwn(tools,selected)){const t=tools[selected],draft=state.drafts[selected];return `<div class="section-nav"><a class="text-button" href="#respond">← All tools</a></div>`+intro(t.title,t.desc)+`<section class="card form-card"><div class="tool-heading"><span class="tile-icon">${icon(toolPresentation[selected].icon)}</span><h2>${toolPresentation[selected].label}</h2></div><p>${t.steps.length} guided stages. All responses are optional. ${draft?'An unfinished draft is available.':'You can save a reflection or finish without saving.'}</p><div class="actions"><button class="button" data-tool-action="start" data-id="${selected}">${draft?'Resume draft':'Begin exercise'}</button>${draft?`<button class="text-button danger" data-tool-action="discard-draft" data-id="${selected}">Delete draft</button>`:''}</div></section>`;}return intro('Respond','Choose a guided exercise. You can skip any question.')+`<div class="stack">${Object.entries(tools).map(([id,t])=>`<section class="card"><div class="tool-heading"><span class="tile-icon">${icon(toolPresentation[id].icon)}</span><h2>${t.title}</h2></div><p>${t.desc}</p><div class="actions"><button class="button" data-tool-action="start" data-id="${id}">${state.drafts[id]?'Resume draft':'Begin'}</button>${state.drafts[id]?`<button class="text-button danger" data-tool-action="discard-draft" data-id="${id}">Delete draft</button>`:''}</div></section>`).join('')}<section class="card"><h2>Optional daily behaviour log</h2><form id="behaviour-form"><label class="field">Date<input type="date" name="day" value="${dateKey()}" max="${dateKey()}" required></label><label class="field">Number of times acted on an urge<input type="number" name="count" min="0" step="1" required></label><label class="field">Type or notes (optional)<textarea name="notes"></textarea></label><button class="button">Save daily log</button></form></section><section class="card"><h2>Reflection history</h2><p>Review saved reflections, behaviour logs and intensity ratings.</p><a class="button secondary" href="#respond/history">View history ${icon('arrow')}</a></section></div>`;}
 function reflectionHistory(){const rows=Object.entries(state.reflections).sort((a,b)=>String(b[1].createdAt).localeCompare(String(a[1].createdAt)));const pairs=rows.filter(([,r])=>r.tool==='urge'&&r.answers&&r.answers.before!==''&&r.answers.after!==''&&r.answers.before!=null&&r.answers.after!=null);const avg=k=>pairs.length?(pairs.reduce((n,[,r])=>n+Number(r.answers[k]),0)/pairs.length).toFixed(1):'—';return `<section class="card"><h2>Reflection history</h2><p>Urge intensity averages (paired ratings, ${pairs.length} exercises): ${avg('before')} before · ${avg('after')} after.</p><button class="button secondary" data-tool-action="export">Export reflections and behaviour CSV</button>${rows.length?'':'<p class="empty-state">No saved reflections yet.</p>'}${rows.map(([id,r])=>`<details class="reflection-entry"><summary>${escapeHtml(tools[r.tool]?.title||'Reflection')} · ${escapeHtml(displayDate(reflectionDay(r)))}</summary>${Object.entries(r.answers||{}).filter(([,v])=>v!==''&&v!=null).map(([k,v])=>`<p class="entry-notes"><strong>${escapeHtml(answerLabel(r.tool,k))}</strong><br>${escapeHtml(v)}</p>`).join('')}<button class="button secondary" data-tool-action="delete" data-id="${escapeHtml(id)}">Delete</button></details>`).join('')}<h3 class="section-heading">Behaviour logs</h3>${Object.keys(state.behaviour).length?'':'<p>No behaviour logs yet.</p>'}${Object.entries(state.behaviour).sort().reverse().map(([day,r])=>`<p class="entry-notes">${escapeHtml(displayDate(day))} · ${escapeHtml(r.count)} · ${escapeHtml(r.notes)} <button class="text-button" data-tool-action="delete-behaviour" data-id="${escapeHtml(day)}">Delete</button></p>`).join('')}</section>`;}
 async function toolAction(b){const id=b.dataset.id,a=b.dataset.toolAction;if(a==='start'&&tools[id]){if(screen.querySelector('form[data-edited="true"]')&&!confirm('Discard unsaved behaviour log changes?'))return;if(!state.drafts[id]&&!await persist('drafts',id,{step:0,answers:{}}))return;toolId=id;render(true);}else if(a==='discard-draft'&&confirm('Delete this unfinished draft?')&&(!screen.querySelector('form[data-edited="true"]')||confirm('Discard unsaved behaviour log changes?'))){if(await persist('drafts',id,null))render();}else if(a==='delete'&&confirm('Delete this reflection?')){if(await persist('reflections',id,null))render();}else if(a==='delete-behaviour'&&confirm('Delete this log?')){if(await persist('behaviour',id,null))render();}else if(a==='export'&&confirm('CSV files are unencrypted. Continue?')){const rows=[['Date','Tool','Field','Value'],...Object.values(state.reflections).flatMap(r=>Object.entries(r.answers).map(([k,v])=>[r.createdAt,r.tool,k,v])),...Object.entries(state.behaviour).flatMap(([day,r])=>Object.entries(r).map(([k,v])=>[day,'behaviour',k,v]))];downloadFile(rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv','stillpoint-reflections.csv');}}
 async function toolSubmit(form,button){const a=button?.value||'next',id=toolId,d=structuredClone(state.drafts[id]);Object.assign(d.answers,Object.fromEntries(new FormData(form)));const next=structuredClone(state);if(a==='save'){next.reflections[crypto.randomUUID()]={tool:id,createdAt:new Date().toISOString(),answers:d.answers};delete next.drafts[id];}else if(a==='discard'){if(!confirm('Discard this reflection and its draft?'))return;delete next.drafts[id];}else{d.step=Math.max(0,Math.min(tools[id].steps.length-1,d.step+(a==='next'?1:a==='back'?-1:0)));next.drafts[id]=d;}if(!await commit(next))return;form.dataset.edited='false';if(['save','discard','pause'].includes(a))toolId=null;render(true);if(a==='save')announce('Reflection saved.');else if(a==='discard')announce('Reflection discarded.');else if(a==='pause')announce('Draft saved.');}

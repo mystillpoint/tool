@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="A private mental health companion for monitoring, responding, and reflecting.">
-<title>Stillpoint · Mental health tracker</title>
+<title>Stillpoint · Monitor, respond, reflect</title>
 <meta name="theme-color" content="#f8f7fc">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" type="image/png" href="./icons/icon-192.png">
@@ -16,7 +16,13 @@
 <body>
 <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
 <symbol id="i-flower" viewBox="0 0 24 24"><path d="M12 12c-5-1-7-4-5-7 3-2 6 0 5 7Zm0 0c1-5 4-7 7-5 2 3 0 6-7 5Zm0 0c5 1 7 4 5 7-3 2-6 0-5-7Zm0 0c-1 5-4 7-7 5-2-3 0-6 7-5Z"/></symbol>
-<symbol id="i-home" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10l9-7 9 7v10H3zM9 20v-7h6v7"/></symbol>
+<symbol id="i-activity" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+<symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 5.7a5.5 5.5 0 0 0-7.8 0L12 6.8l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 22l8.8-8.5a5.5 5.5 0 0 0 0-7.8Z"/></symbol>
+<symbol id="i-book" viewBox="0 0 24 24"><path d="M12 5v16M3 4h4a5 5 0 0 1 5 2 5 5 0 0 1 5-2h4v15h-4a5 5 0 0 0-5 2 5 5 0 0 0-5-2H3z"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="white"/><circle cx="16" cy="12" r="2" fill="white"/><circle cx="10" cy="18" r="2" fill="white"/></symbol>
+<symbol id="i-brain" viewBox="0 0 24 24"><path d="M12 5a4 4 0 0 0-7 3 4 4 0 0 0-1 7 4 4 0 0 0 8 3V5Zm0 0a4 4 0 0 1 7 3 4 4 0 0 1 1 7 4 4 0 0 1-8 3M5 8l3 2m11-2-3 2M4 15l4-1m12 1-4-1"/></symbol>
+<symbol id="i-waves" viewBox="0 0 24 24"><path d="M2 6c4-4 6 4 10 0s6 4 10 0M2 12c4-4 6 4 10 0s6 4 10 0M2 18c4-4 6 4 10 0s6 4 10 0"/></symbol>
 <symbol id="i-edit" viewBox="0 0 24 24"><path d="m14 5 5 5M4 20l4-.8L20 7a2.8 2.8 0 0 0-4-4L4 15l-1 5h1Z"/></symbol>
 <symbol id="i-list" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6m-6 5h6"/></symbol>
 <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 4v16h18M6 15l5-5 4 3 6-7"/></symbol>
@@ -28,20 +34,18 @@
 </svg>
 <div class="layout">
 <aside class="sidebar">
-<a class="brand" href="#overview"><span class="brand-mark"><svg><use href="#i-flower"/></svg></span><span>Stillpoint<small>Mental health tracker</small></span></a>
-<nav aria-label="Main navigation">
-<a href="#overview"><svg><use href="#i-home"/></svg>Overview</a>
-<a href="#checkin"><svg><use href="#i-edit"/></svg>Daily check-in</a>
-<a href="#questionnaires"><svg><use href="#i-list"/></svg>Questionnaires</a>
-<a href="#respond"><svg><use href="#i-flower"/></svg>Respond</a>
-<a href="#trends"><svg><use href="#i-chart"/></svg>Trends</a>
-<a href="#summary"><svg><use href="#i-list"/></svg>Summary</a>
-<a href="#history"><svg><use href="#i-clock"/></svg>History</a>
+<a class="brand" href="#overview"><span class="brand-mark"><svg><use href="#i-flower"/></svg></span><span>Stillpoint<small>Monitor · Respond · Reflect</small></span></a>
+<nav aria-label="Main navigation" id="primary-nav">
+<a href="#overview"><svg aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></a>
+<a href="#monitor"><svg aria-hidden="true"><use href="#i-activity"/></svg><span>Monitor</span></a>
+<a href="#respond"><svg aria-hidden="true"><use href="#i-heart"/></svg><span>Respond</span></a>
+<a href="#reflect"><svg aria-hidden="true"><use href="#i-book"/></svg><span>Reflect</span></a>
+<a href="#settings"><svg aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a>
 </nav>
 <div class="privacy"><svg><use href="#i-lock"/></svg><div><strong>Stored on this device</strong><p>Your entries are encrypted locally. Clearing site data erases them.</p></div></div>
 </aside>
 <main id="main">
-<header class="topbar"><span id="crumb">Overview</span><div class="topbar-actions"><button class="button secondary" id="lock-app" type="button">Lock</button><span class="today" id="today"></span><button id="install-app" class="button secondary" type="button" hidden>Install app</button></div></header>
+<header class="topbar"><span id="crumb">Home</span><div class="topbar-actions"><button class="button secondary" id="lock-app" type="button">Lock</button><span class="today" id="today"></span><button id="install-app" class="button secondary" type="button" hidden>Install app</button></div></header>
 <div class="content" id="screen"></div>
 <div id="announcement" role="status" aria-live="polite"></div>
 <noscript>Enable JavaScript to use the tracker.</noscript>

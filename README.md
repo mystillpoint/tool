@@ -1,4 +1,4 @@
-# Stillpoint 2.1
+# Stillpoint 2.2
 
 Stillpoint is a static, browser-local tracker for depression, anxiety, daily functioning, sleep, and overwhelm. It also includes guided 4 Steps + 1, CBT thought records and DBT emotion regulation exercises, optional behaviour logs, and reflection history. It includes daily notes, motivation examples, PHQ-9 and GAD-7 questionnaires, seven-day rolling averages, and downloadable CSV histories.
 
@@ -25,9 +25,9 @@ For future code updates, increment the cache version in `sw.js` whenever you cha
 
 ## Appointment summary, backup, and reminders
 
-- **Summary** opens an appointment report for the past 30 days by default. Apply your dates, select the notes, motivation examples or reflections you want to share, and use **Print / Save as PDF**.
-- **History → Manage backup** exports a full encrypted JSON copy, including drafts and reflections. On another browser, select the backup, enter its original passphrase, review the counts, and choose **Restore entries**. Matching daily and questionnaire dates, reflection IDs, and tool drafts are kept. Earlier Stillpoint plaintext backups can also be restored. Use the JSON backup for restoration. CSV exports are for reading and sharing.
-- **Overview** moves the questionnaire card above the charts when either form is due. Due dates are 14 days after each form's latest completion. The reminder appears inside Stillpoint.
+- **Reflect → Appointment summary** opens an appointment report for the past 30 days by default. Apply your dates, select the notes, motivation examples or reflections you want to share, and use **Print / Save as PDF**.
+- **Settings → Download encrypted backup** exports a full encrypted JSON copy, including drafts and reflections. On another browser, select the backup, enter its original passphrase, review the counts, and choose **Restore entries**. Matching daily and questionnaire dates, reflection IDs, and tool drafts are kept. Earlier Stillpoint plaintext backups can also be restored. Use the JSON backup for restoration. CSV exports are for reading and sharing.
+- **Home** shows suggested questionnaire dates and latest scores, highlights the card when a questionnaire is due, and displays a seven-day wellbeing snapshot. Due dates remain 14 days after each form's latest completion. Reminders appear inside Stillpoint.
 
 ## Where your entries live
 
@@ -65,3 +65,17 @@ Verification: JavaScript syntax and Node-based simulated-DOM checks passed for c
 - Service worker cache revision v5. Before updating, download and retain an encrypted backup with its original passphrase. Deploy to the same site address and browser profile; do not clear site data. Close all Stillpoint tabs and installed app windows after loading online to activate the new worker.
 
 Validation for v2.1: Node Web Crypto and simulated-DOM tests passed for loading an existing v2.0.1 vault with all six record groups, encrypted preferences, encrypted backup export and verification, incorrect backup passphrase handling, legacy merge-only restoration, passphrase rotation, old backup decryption after rotation, malformed envelope rejection, and inactivity/background lock followed by unlock. Chromium navigation was blocked in the test environment; on-device visual controls, actual file downloads, timer behavior during Android suspension, and PWA/offline operation still require device verification.
+
+## 2.2 — Interface and design
+
+- Five-section navigation: Home, Monitor, Respond, Reflect and Settings. Desktop sidebar and fixed mobile bottom navigation use the same destinations. Monitor and Reflect have contextual links to their child pages. Existing hashes, including `#backup`, remain supported.
+- Home prioritizes today’s check-in, individual therapeutic tool shortcuts, unfinished drafts, questionnaires and a seven-calendar-day wellbeing snapshot with observation counts. Full charts are in Reflect → Trends.
+- Settings brings together v2.1 privacy preferences, passphrase changes, encrypted backup/verification/restoration, CSV exports, version and installation guidance.
+- Consistent lavender design, spacing, typography, buttons and icons; larger controls, responsive ratings, safe-area-aware bottom navigation, keyboard focus indicators and reduced-motion support. Report tables scroll within their card on narrow screens.
+- Fixed a pre-existing global `history` function naming conflict with the browser History API, which could break date switching and cancelled navigation. Privacy preference edits are included in the unsaved-form navigation warning.
+- No migration, new record schema, vault key change, exercise content change, or new tracking measures. v2.3 will address therapeutic workflows; later releases will improve tracking, reflection and PWA status.
+- Service worker cache revision v6. Update the same deployed URL, retain the original encrypted backup and do not clear storage.
+
+### v2.2 validation
+
+Chromium rendered the app with synthetic data and simulated local storage using inline HTML/CSS/JS (normal browser URL navigation was blocked by the environment). Tested 15 routes at 320, 390, 650, 768, 1024 and 1440 px: 90 route/viewport combinations, no horizontal document overflow or JavaScript page errors. Click tests verified navigation, date switching, cancellation/confirmation of unsaved form navigation, draft resume, and hiding navigation when locking. Separately, Node Web Crypto created a v2.1 encrypted fixture, then unlocked it using v2.2 and checked that all six record groups and preferences were identical and navigation did not rewrite the vault. JavaScript syntax and ZIP integrity checks passed. Actual Android keyboard behavior, secure-origin storage integration, installed PWA updates, real offline caching and device-specific accessibility remain to be verified.
