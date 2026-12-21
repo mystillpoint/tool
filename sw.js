@@ -2,9 +2,9 @@
 
 const scope = self.registration.scope;
 const cachePrefix = 'stillpoint-shell:' + scope;
-const cacheName = cachePrefix + ':v11';
+const cacheName = cachePrefix + ':v12';
 const shellPaths = [
-  'index.html', 'style.css', 'app.js', 'pwa.js', 'manifest.webmanifest',
+  'index.html', 'style.css', 'dbt.js', 'app.js', 'pwa.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
   'icons/apple-touch-icon.png'
 ];
