@@ -149,3 +149,21 @@ Live local browser navigation returned ERR_BLOCKED_BY_ADMINISTRATOR. Therefore a
 5. A future release should display Update app, then Reload app; verify with a subsequent deployed version.
 
 Never clear site data, uninstall as a troubleshooting step, or upload personal backups to GitHub.
+
+## v2.7 — Integrated DBT skills guide
+
+The DBT emotion regulation tool is replaced by a flexible guide with a short awareness/readiness check, distress tolerance when needed, Check the Facts, skill selection, and reassessment. The guide covers STOP, paced breathing/relaxation (selected TIPP strategies), ACCEPTS, Self-Soothe, IMPROVE, Pros and Cons, Opposite Action, Problem Solving, Radical Acceptance/Turning the Mind/Willingness, DEAR MAN/GIVE/FAST, Mindfulness of Current Emotions, and ABC PLEASE/Cope Ahead. The initial screen also allows direct skill selection. These are original, concise educational prompts; the guide is not a complete DBT curriculum, a clinical assessment, or crisis care.
+
+- Choose a skill based on the situation, return to distress tolerance if needed, revisit facts, or choose another skill. The guide suggests rather than prescribes a response. All questions remain optional; a review is available at any stage.
+- Answers from different skill sections remain in the same reflection when changing direction. Revisiting the same skill allows editing its existing responses; separate repetitions of that skill are not individual log entries.
+- Encrypted autosave, session-only operation, focus mode, review/edit, before/after ratings, reflection history, CSV export and appointment summary compatibility are retained. The DBT filter includes both legacy and new DBT reflections.
+- Older DBT reflections retain their original prompts and answers; existing unfinished emotion-regulation drafts can be resumed through their original six stages. A new session-only exercise starts the new guide without replacing an older draft. Finish or delete a legacy draft before starting a new encrypted DBT guide.
+- The original vault key and format are unchanged; new fields, draft navigation history and a DBT reflection format marker are additive. Do not downgrade with an active v2.7 vault: an older build may reject new fields. Keep an encrypted backup from before the update.
+- Service worker cache v11. Deploy to the same URL, do not clear site storage, and confirm version 2.7 in Settings.
+
+### Verification
+JavaScript syntax checks and Node-based simulated-DOM/actual Web Crypto tests checked legacy DBT draft and reflection compatibility, all skill routes and markup generation, the readiness loop, back navigation, sequential skills, review, session-only saving without modifying a pre-existing draft, encryption/decryption/backup validation, new draft resume and the unchanged urge and CBT entry points. A browser interaction test could not launch because the local Chromium executable was unavailable, so visual/mobile layout, touch interaction, live PWA update and offline caching require verification on a device. This is not a clinical validation or security audit.
+
+### Skill references
+- Yale Medicine, Dialectical Behavior Therapy (DBT): https://www.yalemedicine.org/conditions/dialectical-behavior-therapy-dbt
+- Marsha M. Linehan, DBT Skills Training Manual, 2nd ed. (Guilford): https://www.guilford.com/books/DBT-Skills-Training-Manual/Marsha-Linehan/9781462516995
